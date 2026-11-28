@@ -917,7 +917,7 @@ try {
         client::IncomingMessage second = head;
         second.e2eId = "album-second";
         second.text.clear();
-        second.album = "album-head";
+        second.partOf = "album-head";
         engine.onIncoming(head);
         engine.onIncoming(second);
         client::IncomingMessage edit = incoming(host, "edit");
@@ -929,8 +929,8 @@ try {
         for (const Post& post : engine.posts(2 * kLeastPostsKept)) {
             kept[post.id] = post;
         }
-        CHECK(kept.at("album-second").album == "album-head");
-        CHECK(kept.at("album-head").album.empty());
+        CHECK(kept.at("album-second").partOf == "album-head");
+        CHECK(kept.at("album-head").partOf.empty());
         CHECK(kept.at("album-head").text == "the post, edited" && kept.at("album-head").edited);
     }
 

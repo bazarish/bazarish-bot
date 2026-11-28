@@ -16,7 +16,7 @@ constexpr const char* kPostColumns = "id, author, type, text, mediaName, mime, m
                                      " replyTo, sentAt, edited, deleted, seq";
 constexpr const char* kPostSelect = "id, author, type, text, mediaName, mime, media, durationMs,"
                                     " replyTo, sentAt, edited, deleted, seq,"
-                                    " COALESCE((SELECT album FROM hosted_post_albums a"
+                                    " COALESCE((SELECT partOf FROM hosted_post_albums a"
                                     " WHERE a.id = hosted_posts.id), '')";
 constexpr const char* kRequestRows = "SELECT number, hosted_requests.fingerprint, at,"
                                      " COALESCE(text, '') FROM hosted_requests"
@@ -93,7 +93,7 @@ Post readPost(const Statement& row)
     post.edited = row.number(10) != 0;
     post.deleted = row.number(11) != 0;
     post.seq = row.number(12);
-    post.album = row.text(13);
+    post.partOf = row.text(13);
     return post;
 }
 
@@ -159,7 +159,7 @@ GroupStore::GroupStore(const std::filesystem::path& file)
                   " replyTo TEXT NOT NULL, sentAt INTEGER NOT NULL, edited INTEGER NOT NULL,"
                   " deleted INTEGER NOT NULL, seq INTEGER NOT NULL)");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_post_albums (id TEXT PRIMARY KEY,"
-                  " album TEXT NOT NULL)");
+                  " partOf TEXT NOT NULL)");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_log (seq INTEGER PRIMARY KEY AUTOINCREMENT,"
                   " kind TEXT NOT NULL, postId TEXT NOT NULL)");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_roster (seq INTEGER PRIMARY KEY,"
@@ -286,11 +286,11 @@ std::int64_t GroupStore::addPost(Post post)
     insert.bind(12, flag(post.deleted));
     insert.bind(13, post.seq);
     (void)insert.step();
-    if (!post.album.empty()) {
-        Statement album(database_, "INSERT OR REPLACE INTO hosted_post_albums (id, album) VALUES (?, ?)");
-        album.bind(1, post.id);
-        album.bind(2, post.album);
-        (void)album.step();
+    if (!post.partOf.empty()) {
+        Statement part(database_, "INSERT OR REPLACE INTO hosted_post_albums (id, partOf) VALUES (?, ?)");
+        part.bind(1, post.id);
+        part.bind(2, post.partOf);
+        (void)part.step();
     }
     return post.seq;
 }

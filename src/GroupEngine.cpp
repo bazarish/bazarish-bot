@@ -650,7 +650,7 @@ void GroupEngine::postLocked(Member& member, const client::IncomingMessage& mess
     post.type = message.contentType;
     post.text = message.text;
     post.replyTo = message.replyTo;
-    post.album = message.album;
+    post.partOf = message.partOf;
     post.sentAt = clock_();
     if (message.contentType != kTypeText) {
         if (!prefetched.media) {
@@ -862,7 +862,7 @@ client::RelayedPost GroupEngine::relayedLocked(const Post& post) const
     relayed.sentAt = post.sentAt;
     relayed.text = post.text;
     relayed.replyTo = post.replyTo;
-    relayed.album = post.album;
+    relayed.partOf = post.partOf;
     relayed.after = store_.postBefore(post.seq);
     relayed.media = post.media;
     relayed.mediaName = post.mediaName;

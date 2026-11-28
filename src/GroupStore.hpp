@@ -71,7 +71,7 @@ struct Post {
     Bytes media;
     std::int64_t durationMs = 0;
     std::string replyTo;
-    std::string album;
+    std::string partOf;
     std::int64_t sentAt = 0;
     bool edited = false;
     bool deleted = false;
