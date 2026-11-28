@@ -14,6 +14,10 @@ constexpr const char* kMemberColumns = "fingerprint, name, nameKey, state, admin
                                        " cursor, historyFrom, joinedAt";
 constexpr const char* kPostColumns = "id, author, type, text, mediaName, mime, media, durationMs,"
                                      " replyTo, sentAt, edited, deleted, seq";
+constexpr const char* kPostSelect = "id, author, type, text, mediaName, mime, media, durationMs,"
+                                    " replyTo, sentAt, edited, deleted, seq,"
+                                    " COALESCE((SELECT album FROM hosted_post_albums a"
+                                    " WHERE a.id = hosted_posts.id), '')";
 constexpr const char* kRequestRows = "SELECT number, hosted_requests.fingerprint, at,"
                                      " COALESCE(text, '') FROM hosted_requests"
                                      " LEFT JOIN hosted_intros USING (fingerprint)";
@@ -89,6 +93,7 @@ Post readPost(const Statement& row)
     post.edited = row.number(10) != 0;
     post.deleted = row.number(11) != 0;
     post.seq = row.number(12);
+    post.album = row.text(13);
     return post;
 }
 
@@ -153,6 +158,8 @@ GroupStore::GroupStore(const std::filesystem::path& file)
                   " mime TEXT NOT NULL, media BLOB, durationMs INTEGER NOT NULL,"
                   " replyTo TEXT NOT NULL, sentAt INTEGER NOT NULL, edited INTEGER NOT NULL,"
                   " deleted INTEGER NOT NULL, seq INTEGER NOT NULL)");
+    database_.run("CREATE TABLE IF NOT EXISTS hosted_post_albums (id TEXT PRIMARY KEY,"
+                  " album TEXT NOT NULL)");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_log (seq INTEGER PRIMARY KEY AUTOINCREMENT,"
                   " kind TEXT NOT NULL, postId TEXT NOT NULL)");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_roster (seq INTEGER PRIMARY KEY,"
@@ -241,7 +248,7 @@ void GroupStore::putMember(const Member& member)
 
 std::optional<Post> GroupStore::post(const std::string& id) const
 {
-    Statement query(database_, std::string("SELECT ") + kPostColumns + " FROM hosted_posts WHERE id = ?");
+    Statement query(database_, std::string("SELECT ") + kPostSelect + " FROM hosted_posts WHERE id = ?");
     query.bind(1, id);
     if (!query.step()) {
         return std::nullopt;
@@ -279,6 +286,12 @@ std::int64_t GroupStore::addPost(Post post)
     insert.bind(12, flag(post.deleted));
     insert.bind(13, post.seq);
     (void)insert.step();
+    if (!post.album.empty()) {
+        Statement album(database_, "INSERT OR REPLACE INTO hosted_post_albums (id, album) VALUES (?, ?)");
+        album.bind(1, post.id);
+        album.bind(2, post.album);
+        (void)album.step();
+    }
     return post.seq;
 }
 
@@ -294,7 +307,7 @@ void GroupStore::updatePost(const Post& post)
 
 std::vector<Post> GroupStore::recentPosts(const std::int64_t limit) const
 {
-    Statement query(database_, std::string("SELECT ") + kPostColumns
+    Statement query(database_, std::string("SELECT ") + kPostSelect
             + " FROM hosted_posts ORDER BY seq DESC LIMIT ?");
     query.bind(1, limit);
     std::vector<Post> posts;
@@ -326,6 +339,9 @@ void GroupStore::dropSpentBefore(const std::int64_t seq)
     Statement reactions(
         database_, "DELETE FROM hosted_reactions WHERE postId NOT IN (SELECT id FROM hosted_posts)");
     (void)reactions.step();
+    Statement albums(
+        database_, "DELETE FROM hosted_post_albums WHERE id NOT IN (SELECT id FROM hosted_posts)");
+    (void)albums.step();
 }
 
 std::int64_t GroupStore::appendLog(const LogKind kind, const std::string& postId)

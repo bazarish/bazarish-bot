@@ -507,7 +507,8 @@ void GroupEngine::handleLocked(
     }
     if (message.contentType == "edit") {
         std::optional<Post> post = store_.post(message.refId);
-        if (post && post->author == peer && !post->deleted && post->type == kTypeText) {
+        if (post && post->author == peer && !post->deleted
+            && (post->type == kTypeText || post->type == kTypeImage || post->type == kTypeFile)) {
             post->text = message.text;
             post->edited = true;
             store_.updatePost(*post);
@@ -649,6 +650,7 @@ void GroupEngine::postLocked(Member& member, const client::IncomingMessage& mess
     post.type = message.contentType;
     post.text = message.text;
     post.replyTo = message.replyTo;
+    post.album = message.album;
     post.sentAt = clock_();
     if (message.contentType != kTypeText) {
         if (!prefetched.media) {
@@ -860,6 +862,7 @@ client::RelayedPost GroupEngine::relayedLocked(const Post& post) const
     relayed.sentAt = post.sentAt;
     relayed.text = post.text;
     relayed.replyTo = post.replyTo;
+    relayed.album = post.album;
     relayed.after = store_.postBefore(post.seq);
     relayed.media = post.media;
     relayed.mediaName = post.mediaName;

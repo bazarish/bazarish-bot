@@ -904,6 +904,37 @@ try {
     }
 
     {
+        Fake albums;
+        GroupEngine engine(dir / "albums.db", linkFor(albums), [&now]() { return now; });
+        const std::string host = member();
+        join(engine, albums, host, "Ada");
+        albums.mediaBytes = Bytes{'j', 'p', 'g'};
+        client::IncomingMessage head = incoming(host, client::kTypeImage);
+        head.e2eId = "album-head";
+        head.text = "the post";
+        head.attachmentName = "head.jpg";
+        head.attachmentMime = "image/jpeg";
+        client::IncomingMessage second = head;
+        second.e2eId = "album-second";
+        second.text.clear();
+        second.album = "album-head";
+        engine.onIncoming(head);
+        engine.onIncoming(second);
+        client::IncomingMessage edit = incoming(host, "edit");
+        edit.refId = "album-head";
+        edit.text = "the post, edited";
+        engine.onIncoming(edit);
+        pump(engine);
+        std::map<std::string, Post> kept;
+        for (const Post& post : engine.posts(2 * kLeastPostsKept)) {
+            kept[post.id] = post;
+        }
+        CHECK(kept.at("album-second").album == "album-head");
+        CHECK(kept.at("album-head").album.empty());
+        CHECK(kept.at("album-head").text == "the post, edited" && kept.at("album-head").edited);
+    }
+
+    {
         Fake kept;
         GroupEngine engine(dir / "kept.db", linkFor(kept), [&now]() { return now; });
         const std::string host = member();
