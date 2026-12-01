@@ -2,6 +2,9 @@
 #include "GroupEngine.hpp"
 
 
+#include <MessageTypes.hpp>
+#include <TorrentShelf.hpp>
+
 #include <bazarish/Descriptor.hpp>
 #include <bazarish/Log.hpp>
 
@@ -35,6 +38,16 @@ constexpr const char* kTypeMembersAsk = "group.members.ask";
 bool isPost(const std::string& type)
 {
     return type == kTypeText || type == kTypeImage || type == kTypeAudio || type == kTypeFile;
+}
+
+// A file as members get it: its seeders are found only at the group's node.
+nlohmann::json offerAt(nlohmann::json offer, const bazarish::i2p::DhtNode& node)
+{
+    client::TorrentTicket ticket = client::torrentTicketFromJson(offer.at("torrent"));
+    ticket.peers.clear();
+    ticket.dht = node;
+    offer["torrent"] = client::torrentTicketToJson(ticket);
+    return offer;
 }
 
 std::pair<std::string, std::string> splitCommand(const std::string& line)
@@ -369,6 +382,13 @@ void GroupEngine::onIncoming(const client::IncomingMessage& message)
     if (!message.sentByUs && message.contentType == "contact.request") {
         prefetched.offeredName = link_.name(message.fromFingerprint);
     }
+    if (!message.sentByUs && message.contentType == kTypeFile && !message.fileOfferJson.empty()) {
+        prefetched.offer = nlohmann::json::parse(message.fileOfferJson);
+        prefetched.dht = openDht();
+    }
+    if (!message.sentByUs && message.contentType == client::kTypeFileSeed) {
+        prefetched.dht = openDht();
+    }
     if (!message.sentByUs && isPost(message.contentType)) {
         if (message.contentType != kTypeText) {
             prefetched.media = link_.media(message.e2eId, message.contentType);
@@ -385,7 +405,11 @@ void GroupEngine::onIncoming(const client::IncomingMessage& message)
         sizing.durationMs = message.attachmentDurationMs;
         sizing.author = std::string(kMaxNameCodepoints * kMaxUtf8Bytes, 'x');
         sizing.sentAt = std::numeric_limits<std::int64_t>::max();
-        prefetched.fits = (message.contentType == kTypeText || prefetched.media.has_value())
+        const bool offered = prefetched.offer.has_value() && prefetched.dht.has_value();
+        if (offered) {
+            sizing.fileOffer = offerAt(*prefetched.offer, *prefetched.dht);
+        }
+        prefetched.fits = (message.contentType == kTypeText || prefetched.media.has_value() || offered)
             && link_.fitting({sizing}) == 1;
     }
     Actions actions;
@@ -495,6 +519,10 @@ void GroupEngine::handleLocked(
 
     if (message.contentType == kTypeMembersAsk) {
         queueListLocked(peer);
+        return;
+    }
+    if (message.contentType == client::kTypeFileSeed) {
+        askSeedLocked(message.refId, prefetched, actions);
         return;
     }
     if (isPost(message.contentType) && renaming_.count(peer) != 0) {
@@ -652,7 +680,22 @@ void GroupEngine::postLocked(Member& member, const client::IncomingMessage& mess
     post.replyTo = message.replyTo;
     post.partOf = message.partOf;
     post.sentAt = clock_();
-    if (message.contentType != kTypeText) {
+    if (prefetched.offer) {
+        const client::TorrentTicket ticket = client::torrentTicketFromJson(prefetched.offer->at("torrent"));
+        if (ticket.peers.empty()) {
+            tellLocked(member.fingerprint, Copy::eTooLarge, {}, actions);
+            return;
+        }
+        store_.setDhtNode(*prefetched.dht);
+        post.offer = prefetched.offer->dump();
+        post.infoHash = ticket.infoHash;
+        post.seeders = ticket.peers;
+        post.mediaName = message.attachmentName;
+        post.mime = message.attachmentMime;
+        for (const std::string& seeder : ticket.peers) {
+            actions.push_back([this, infoHash = ticket.infoHash, seeder]() { link_.addDhtPeer(infoHash, seeder); });
+        }
+    } else if (message.contentType != kTypeText) {
         if (!prefetched.media) {
             log::warn("group: a picture or a voice note arrived without its bytes");
             return;
@@ -664,6 +707,34 @@ void GroupEngine::postLocked(Member& member, const client::IncomingMessage& mess
     }
     (void)store_.addPost(std::move(post));
     markStaleLocked(false);
+}
+
+void GroupEngine::askSeedLocked(const std::string& infoHash, const Prefetched& prefetched, Actions& actions)
+{
+    const std::optional<Post> post = store_.postOffering(infoHash);
+    if (!post || post->deleted || post->author.empty() || !prefetched.dht) {
+        return;
+    }
+    for (const std::string& seeder : post->seeders) {
+        actions.push_back([this, infoHash, seeder]() { link_.addDhtPeer(infoHash, seeder); });
+    }
+    const std::int64_t now = clock_();
+    std::int64_t& askedAt = seedAskedAt_[infoHash];
+    if (askedAt != 0 && now - askedAt < kAskSeedEveryMs) {
+        return;
+    }
+    askedAt = now;
+    actions.push_back([this, author = post->author, infoHash]() { link_.askToSeed(author, infoHash); });
+}
+
+std::optional<bazarish::i2p::DhtNode> GroupEngine::openDht()
+{
+    try {
+        return link_.dhtNode();
+    } catch (const std::exception& error) {
+        log::warn("group: files cannot be relayed, the DHT node did not open: {}", error.what());
+        return std::nullopt;
+    }
 }
 
 void GroupEngine::commandLocked(Member& member, const std::string& line, Actions& actions)
@@ -868,6 +939,13 @@ client::RelayedPost GroupEngine::relayedLocked(const Post& post) const
     relayed.mediaName = post.mediaName;
     relayed.mime = post.mime;
     relayed.durationMs = post.durationMs;
+    if (!post.offer.empty()) {
+        const std::optional<bazarish::i2p::DhtNode> node = store_.dhtNode();
+        if (!node) {
+            throw std::logic_error("a file post is kept with no DHT node to find its seeders at");
+        }
+        relayed.fileOffer = offerAt(nlohmann::json::parse(post.offer), *node);
+    }
     relayed.fromHost = post.author.empty();
     relayed.author = author == members_.end() ? std::string() : author->second.name;
     relayed.contactable = config_.contactRequests && author != members_.end()

@@ -6,6 +6,7 @@
 #include <Session.hpp>
 
 #include <bazarish/Bytes.hpp>
+#include <bazarish/I2pTorrents.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -70,6 +71,10 @@ struct Post {
     std::string mime;
     Bytes media;
     std::int64_t durationMs = 0;
+    // A file announced as a torrent: its `file` body as the author sent it, and the author's seeders.
+    std::string offer;
+    std::string infoHash;
+    std::vector<std::string> seeders;
     std::string replyTo;
     std::string partOf;
     std::int64_t sentAt = 0;
@@ -122,6 +127,9 @@ public:
     void putMember(const Member& member);
 
     std::optional<Post> post(const std::string& id) const;
+    std::optional<Post> postOffering(const std::string& infoHash) const;
+    std::optional<bazarish::i2p::DhtNode> dhtNode() const;
+    void setDhtNode(const bazarish::i2p::DhtNode& node);
     std::string postBefore(std::int64_t seq) const;
     std::int64_t addPost(Post post);
     void updatePost(const Post& post);

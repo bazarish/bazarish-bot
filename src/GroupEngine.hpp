@@ -30,6 +30,7 @@ inline constexpr std::int64_t kDeadAfterMs = kDeadAfterDays * kMsPerDay;
 inline constexpr std::int64_t kContactAskEveryMs = kMsPerDay;
 inline constexpr std::int64_t kLeastPostsKept = 10;
 inline constexpr std::size_t kMaxRelaysInFlight = 16;
+inline constexpr std::int64_t kAskSeedEveryMs = 10 * 60 * 1000;
 
 struct GroupLink {
     using Outcome = std::function<void(const client::OutboundCourier::Outcome&)>;
@@ -52,6 +53,10 @@ struct GroupLink {
     std::function<void(const std::string& peer)> withdraw;
     std::function<std::size_t(const std::vector<client::RelayedPost>& posts)> fitting;
     std::function<std::optional<Bytes>(const std::string& id, const std::string& type)> media;
+    // The group's DHT node, opened at the first call.
+    std::function<bazarish::i2p::DhtNode()> dhtNode;
+    std::function<void(const std::string& infoHash, const std::string& peer)> addDhtPeer;
+    std::function<void(const std::string& peer, const std::string& infoHash)> askToSeed;
 };
 
 class GroupEngine {
@@ -95,6 +100,8 @@ private:
 
     struct Prefetched {
         std::optional<Bytes> media;
+        std::optional<nlohmann::json> offer;
+        std::optional<bazarish::i2p::DhtNode> dht;
         bool fits = false;
         std::string offeredName;
     };
@@ -114,6 +121,8 @@ private:
     void excludeLocked(const std::string& fingerprint, Actions& actions);
     void blockLocked(const std::string& fingerprint, Actions& actions);
     void deletePostLocked(const std::string& id);
+    void askSeedLocked(const std::string& infoHash, const Prefetched& prefetched, Actions& actions);
+    std::optional<bazarish::i2p::DhtNode> openDht();
     void tellLocked(const std::string& peer, Copy key, const std::vector<std::string>& values,
         Actions& actions, const client::InlineKeyboard& keyboard = {});
     void sayLocked(const std::string& peer, const std::string& words, Actions& actions,
@@ -158,6 +167,7 @@ private:
     std::set<std::string> waiting_;
     std::set<std::string> renaming_;
     std::map<std::string, std::string> joinRequests_;
+    std::map<std::string, std::int64_t> seedAskedAt_;
     // Member list letters waiting for the member's next relay, and the log seq they reflect.
     std::map<std::string, std::vector<client::RelayedPost>> listOut_;
     std::map<std::string, std::int64_t> listThrough_;

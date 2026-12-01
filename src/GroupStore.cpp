@@ -1,6 +1,8 @@
 // Bazarish project (c) 2026
 #include "GroupStore.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <stdexcept>
 #include <utility>
 
@@ -17,7 +19,10 @@ constexpr const char* kPostColumns = "id, author, type, text, mediaName, mime, m
 constexpr const char* kPostSelect = "id, author, type, text, mediaName, mime, media, durationMs,"
                                     " replyTo, sentAt, edited, deleted, seq,"
                                     " COALESCE((SELECT partOf FROM hosted_post_albums a"
-                                    " WHERE a.id = hosted_posts.id), '')";
+                                    " WHERE a.id = hosted_posts.id), ''),"
+                                    " COALESCE((SELECT offer FROM hosted_post_offers o WHERE o.id = hosted_posts.id), ''),"
+                                    " COALESCE((SELECT infohash FROM hosted_post_offers o WHERE o.id = hosted_posts.id), ''),"
+                                    " COALESCE((SELECT seeders FROM hosted_post_offers o WHERE o.id = hosted_posts.id), '[]')";
 constexpr const char* kRequestRows = "SELECT number, hosted_requests.fingerprint, at,"
                                      " COALESCE(text, '') FROM hosted_requests"
                                      " LEFT JOIN hosted_intros USING (fingerprint)";
@@ -94,6 +99,9 @@ Post readPost(const Statement& row)
     post.deleted = row.number(11) != 0;
     post.seq = row.number(12);
     post.partOf = row.text(13);
+    post.offer = row.text(14);
+    post.infoHash = row.text(15);
+    post.seeders = nlohmann::json::parse(row.text(16)).get<std::vector<std::string>>();
     return post;
 }
 
@@ -160,6 +168,10 @@ GroupStore::GroupStore(const std::filesystem::path& file)
                   " deleted INTEGER NOT NULL, seq INTEGER NOT NULL)");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_post_albums (id TEXT PRIMARY KEY,"
                   " partOf TEXT NOT NULL)");
+    database_.run("CREATE TABLE IF NOT EXISTS hosted_post_offers (id TEXT PRIMARY KEY,"
+                  " infohash TEXT NOT NULL, offer TEXT NOT NULL, seeders TEXT NOT NULL)");
+    database_.run("CREATE TABLE IF NOT EXISTS hosted_dht (row INTEGER PRIMARY KEY, host TEXT NOT NULL,"
+                  " port INTEGER NOT NULL)");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_log (seq INTEGER PRIMARY KEY AUTOINCREMENT,"
                   " kind TEXT NOT NULL, postId TEXT NOT NULL)");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_roster (seq INTEGER PRIMARY KEY,"
@@ -256,6 +268,34 @@ std::optional<Post> GroupStore::post(const std::string& id) const
     return readPost(query);
 }
 
+std::optional<Post> GroupStore::postOffering(const std::string& infoHash) const
+{
+    Statement query(database_, std::string("SELECT ") + kPostSelect
+            + " FROM hosted_posts WHERE id = (SELECT id FROM hosted_post_offers WHERE infohash = ?)");
+    query.bind(1, infoHash);
+    if (!query.step()) {
+        return std::nullopt;
+    }
+    return readPost(query);
+}
+
+std::optional<bazarish::i2p::DhtNode> GroupStore::dhtNode() const
+{
+    Statement query(database_, "SELECT host, port FROM hosted_dht WHERE row = 1");
+    if (!query.step()) {
+        return std::nullopt;
+    }
+    return bazarish::i2p::DhtNode{query.text(0), static_cast<std::uint16_t>(query.number(1))};
+}
+
+void GroupStore::setDhtNode(const bazarish::i2p::DhtNode& node)
+{
+    Statement upsert(database_, "INSERT OR REPLACE INTO hosted_dht (row, host, port) VALUES (1, ?, ?)");
+    upsert.bind(1, node.host);
+    upsert.bind(2, static_cast<std::int64_t>(node.port));
+    (void)upsert.step();
+}
+
 std::string GroupStore::postBefore(const std::int64_t seq) const
 {
     Statement query(database_,
@@ -291,6 +331,15 @@ std::int64_t GroupStore::addPost(Post post)
         part.bind(1, post.id);
         part.bind(2, post.partOf);
         (void)part.step();
+    }
+    if (!post.offer.empty()) {
+        Statement offer(database_,
+            "INSERT OR REPLACE INTO hosted_post_offers (id, infohash, offer, seeders) VALUES (?, ?, ?, ?)");
+        offer.bind(1, post.id);
+        offer.bind(2, post.infoHash);
+        offer.bind(3, post.offer);
+        offer.bind(4, nlohmann::json(post.seeders).dump());
+        (void)offer.step();
     }
     return post.seq;
 }
@@ -342,6 +391,9 @@ void GroupStore::dropSpentBefore(const std::int64_t seq)
     Statement albums(
         database_, "DELETE FROM hosted_post_albums WHERE id NOT IN (SELECT id FROM hosted_posts)");
     (void)albums.step();
+    Statement offers(
+        database_, "DELETE FROM hosted_post_offers WHERE id NOT IN (SELECT id FROM hosted_posts)");
+    (void)offers.step();
 }
 
 std::int64_t GroupStore::appendLog(const LogKind kind, const std::string& postId)

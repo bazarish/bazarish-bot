@@ -2,6 +2,8 @@
 #include "GroupEngine.hpp"
 #include "TestUtil.hpp"
 
+#include <TorrentShelf.hpp>
+
 #include <bazarish/Bytes.hpp>
 #include <bazarish/Crypto.hpp>
 #include <bazarish/Descriptor.hpp>
@@ -40,6 +42,12 @@ constexpr std::chrono::seconds kRelayWait{10};
 constexpr std::chrono::milliseconds kSettle{200};
 // Longer than the second a started engine once slept between looks at its clock.
 constexpr std::chrono::milliseconds kIdleWatch{1500};
+constexpr std::size_t kB32Chars = 52;
+constexpr std::size_t kInfoHashHexChars = 40;
+constexpr std::size_t kKeyHexChars = 64;
+constexpr std::size_t kSha256HexChars = 64;
+constexpr std::uint64_t kBigFileBytes = 10 * 1024 * 1024;
+constexpr std::uint16_t kGroupDhtPort = 7001;
 
 struct Sent {
     std::string kind;
@@ -70,6 +78,10 @@ struct Fake {
     std::size_t batchCap = std::numeric_limits<std::size_t>::max();
     std::optional<Bytes> mediaBytes;
     int told = 0;
+    i2p::DhtNode dht{std::string(kB32Chars, 'n') + ".b32.i2p", kGroupDhtPort};
+    std::vector<std::pair<std::string, std::string>> dhtPeers;
+    std::vector<std::pair<std::string, std::string>> seedAsks;
+    std::map<std::pair<std::string, std::string>, nlohmann::json> offers;
 
     client::OutboundCourier::Outcome outcomeFor(const std::string& peer) const
     {
@@ -122,6 +134,9 @@ GroupLink linkFor(Fake& fake)
             case client::RelayKind::ePost:
                 fake.sent.push_back({"relay", peer, post.id, post.text, post.author, {}, {},
                     post.fromHost, post.after});
+                if (!post.fileOffer.is_null()) {
+                    fake.offers[{peer, post.id}] = post.fileOffer;
+                }
                 break;
             case client::RelayKind::eEdit:
                 fake.sent.push_back({"edit", peer, post.ref, post.text, {}, {}, {}, false, {}});
@@ -169,6 +184,13 @@ GroupLink linkFor(Fake& fake)
         return count;
     };
     link.media = [&fake](const std::string&, const std::string&) { return fake.mediaBytes; };
+    link.dhtNode = [&fake]() { return fake.dht; };
+    link.addDhtPeer = [&fake](const std::string& infoHash, const std::string& peer) {
+        fake.dhtPeers.emplace_back(infoHash, peer);
+    };
+    link.askToSeed = [&fake](const std::string& peer, const std::string& infoHash) {
+        fake.seedAsks.emplace_back(peer, infoHash);
+    };
     return link;
 }
 
@@ -367,6 +389,68 @@ void checkListInParts(const fs::path& dir)
     }
     CHECK(names == kCrowdMembers);
     CHECK(you);
+}
+
+void checkFileOffers(const fs::path& dir)
+{
+    std::int64_t now = 1000;
+    Fake fake;
+    GroupEngine engine(dir / "offers.db", linkFor(fake), [&now]() { return now; });
+    const std::string ann = "fp-ann";
+    const std::string bea = "fp-bea";
+    const std::string seeder = std::string(kB32Chars, 's') + ".b32.i2p";
+    join(engine, fake, ann, "Ann");
+    join(engine, fake, bea, "Bea");
+    pump(engine);
+    fake.forget();
+
+    client::TorrentTicket ticket;
+    ticket.infoHash = std::string(kInfoHashHexChars, 'a');
+    ticket.key = std::string(kKeyHexChars, 'b');
+    ticket.peers = {seeder};
+    client::IncomingMessage post = incoming(ann, "file");
+    post.e2eId = "f1";
+    post.attachmentName = "big.bin";
+    post.fileOfferJson = nlohmann::json{{"name", "big.bin"}, {"size", kBigFileBytes},
+        {"sha256", std::string(kSha256HexChars, 'c')}, {"mime", "application/octet-stream"},
+        {"torrent", client::torrentTicketToJson(ticket)}}.dump();
+    engine.onIncoming(post);
+    pump(engine);
+    CHECK(fake.dhtPeers == (std::vector<std::pair<std::string, std::string>>{{ticket.infoHash, seeder}}));
+    CHECK(fake.offers.count({ann, "f1"}) == 0);
+    const auto relayed = fake.offers.find({bea, "f1"});
+    CHECK(relayed != fake.offers.end());
+    const client::TorrentTicket got = client::torrentTicketFromJson(relayed->second.at("torrent"));
+    CHECK(got.peers.empty() && got.key == ticket.key && got.infoHash == ticket.infoHash);
+    CHECK(got.dht && got.dht->host == fake.dht.host && got.dht->port == fake.dht.port);
+    CHECK(relayed->second.at("name") == "big.bin");
+
+    client::IncomingMessage ask = incoming(bea, client::kTypeFileSeed);
+    ask.refId = ticket.infoHash;
+    engine.onIncoming(ask);
+    CHECK(fake.seedAsks == (std::vector<std::pair<std::string, std::string>>{{ann, ticket.infoHash}}));
+    CHECK(fake.dhtPeers.size() == 2);
+    engine.onIncoming(ask);
+    CHECK(fake.seedAsks.size() == 1);
+    now += kAskSeedEveryMs;
+    engine.onIncoming(ask);
+    CHECK(fake.seedAsks.size() == 2);
+    client::IncomingMessage stranger = incoming("fp-out", client::kTypeFileSeed);
+    stranger.refId = ticket.infoHash;
+    now += kAskSeedEveryMs;
+    engine.onIncoming(stranger);
+    CHECK(fake.seedAsks.size() == 2);
+
+    ticket.peers.clear();
+    ticket.dht = fake.dht;
+    client::IncomingMessage passedOn = post;
+    passedOn.e2eId = "f2";
+    passedOn.fileOfferJson = nlohmann::json{{"name", "big.bin"}, {"size", kBigFileBytes},
+        {"sha256", std::string(kSha256HexChars, 'c')}, {"mime", "application/octet-stream"},
+        {"torrent", client::torrentTicketToJson(ticket)}}.dump();
+    engine.onIncoming(passedOn);
+    pump(engine);
+    CHECK(fake.offers.count({bea, "f2"}) == 0);
 }
 
 }  // namespace
@@ -1141,6 +1225,7 @@ try {
 
     checkMemberList(dir);
     checkListInParts(dir);
+    checkFileOffers(dir);
     std::printf("TestGroupEngine passed\n");
     return 0;
 } catch (...) {

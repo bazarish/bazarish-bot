@@ -298,6 +298,10 @@ void Account::close()
         session = std::move(session_);
         transcript_.reset();
         transfers_.reset();
+        if (groupDht_ != nullptr) {
+            groupDht_->stop();
+            groupDht_.reset();
+        }
     }
     session.reset();
     {
@@ -374,6 +378,27 @@ GroupLink Account::groupLink(client::RelayFitter fitting)
             return session.fileBytes(id);
         }
         return session.voice(id);
+    };
+    link.dhtNode = [this]() {
+        const std::lock_guard<std::mutex> lock(sessionMutex_);
+        if (groupDht_ == nullptr) {
+            groupDht_ = openSession().openGroupDht();
+        }
+        const std::optional<bazarish::i2p::DhtNode> node = groupDht_->dhtNode();
+        if (!node) {
+            throw std::logic_error("the group's torrent host runs no DHT");
+        }
+        return *node;
+    };
+    link.addDhtPeer = [this](const std::string& infoHash, const std::string& peer) {
+        const std::lock_guard<std::mutex> lock(sessionMutex_);
+        if (groupDht_ != nullptr) {
+            groupDht_->addDhtPeer(bazarish::i2p::torrentHashFromText(infoHash), peer);
+        }
+    };
+    link.askToSeed = [this](const std::string& peer, const std::string& infoHash) {
+        const std::lock_guard<std::mutex> lock(sessionMutex_);
+        openSession().askToSeed(peer, infoHash);
     };
     return link;
 }
