@@ -271,7 +271,8 @@ std::optional<Post> GroupStore::post(const std::string& id) const
 std::optional<Post> GroupStore::postOffering(const std::string& infoHash) const
 {
     Statement query(database_, std::string("SELECT ") + kPostSelect
-            + " FROM hosted_posts WHERE id = (SELECT id FROM hosted_post_offers WHERE infohash = ?)");
+            + " FROM hosted_posts WHERE id IN (SELECT id FROM hosted_post_offers WHERE infohash = ?)"
+              " AND deleted = 0 ORDER BY seq DESC LIMIT 1");
     query.bind(1, infoHash);
     if (!query.step()) {
         return std::nullopt;

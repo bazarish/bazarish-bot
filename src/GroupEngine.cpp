@@ -712,7 +712,7 @@ void GroupEngine::postLocked(Member& member, const client::IncomingMessage& mess
 void GroupEngine::askSeedLocked(const std::string& infoHash, const Prefetched& prefetched, Actions& actions)
 {
     const std::optional<Post> post = store_.postOffering(infoHash);
-    if (!post || post->deleted || post->author.empty() || !prefetched.dht) {
+    if (!post || post->author.empty() || !prefetched.dht) {
         return;
     }
     for (const std::string& seeder : post->seeders) {

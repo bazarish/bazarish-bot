@@ -451,6 +451,34 @@ void checkFileOffers(const fs::path& dir)
     engine.onIncoming(passedOn);
     pump(engine);
     CHECK(fake.offers.count({bea, "f2"}) == 0);
+
+    const std::string beaSeeder = std::string(kB32Chars, 't') + ".b32.i2p";
+    ticket.dht.reset();
+    ticket.peers = {beaSeeder};
+    client::IncomingMessage forwarded = incoming(bea, "file");
+    forwarded.e2eId = "f3";
+    forwarded.forwarded = true;
+    forwarded.attachmentName = "big.bin";
+    forwarded.fileOfferJson = nlohmann::json{{"name", "big.bin"}, {"size", kBigFileBytes},
+        {"sha256", std::string(kSha256HexChars, 'c')}, {"mime", "application/octet-stream"},
+        {"torrent", client::torrentTicketToJson(ticket)}}.dump();
+    engine.onIncoming(forwarded);
+    pump(engine);
+    CHECK(fake.dhtPeers.back() == std::make_pair(ticket.infoHash, beaSeeder));
+    const auto passedToAnn = fake.offers.find({ann, "f3"});
+    CHECK(passedToAnn != fake.offers.end());
+    CHECK(client::torrentTicketFromJson(passedToAnn->second.at("torrent")).peers.empty());
+    now += kAskSeedEveryMs;
+    ask = incoming(ann, client::kTypeFileSeed);
+    ask.refId = ticket.infoHash;
+    engine.onIncoming(ask);
+    CHECK(fake.seedAsks.back() == std::make_pair(bea, ticket.infoHash));
+    client::IncomingMessage unpost = incoming(bea, "delete");
+    unpost.refId = "f3";
+    engine.onIncoming(unpost);
+    now += kAskSeedEveryMs;
+    engine.onIncoming(ask);
+    CHECK(fake.seedAsks.back() == std::make_pair(ann, ticket.infoHash));
 }
 
 }  // namespace
