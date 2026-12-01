@@ -544,13 +544,6 @@ void Account::maintain()
             flushFailed = true;
         }
 
-        {
-            const std::lock_guard<std::mutex> lock(sessionMutex_);
-            if (session_ != nullptr) {
-                session_->expireFileRequests(nowMillis());
-            }
-        }
-
         bool sweepFailed = false;
         try {
             bool swept = false;
@@ -992,8 +985,7 @@ FileCheck Account::download(
     }
     transfers_->expect(peer, messageId, path);
     if (const std::optional<Bytes> carried = session.fileBytes(messageId); carried.has_value()) {
-        const client::FileTarget target = client::fileTargetAt(pathFromUtf8(path));
-        const std::unique_ptr<client::FileOutput> out = target.open();
+        const std::unique_ptr<client::FileOutput> out = client::openLocalOutput(pathFromUtf8(path));
         out->write(*carried);
         out->finish();
         const client::TransferEvent done{messageId, peer, client::TransferState::eDone,
@@ -1003,7 +995,7 @@ FileCheck Account::download(
     }
     try {
         session.requestFile(
-            peer, messageId, line->file->sha256, client::fileTargetAt(pathFromUtf8(path)));
+            peer, messageId, line->file->sha256, pathFromUtf8(path));
     } catch (const std::exception& error) {
         (void)transfers_->note(client::TransferEvent{messageId, peer,
             client::TransferState::eFailed, 0, 0, error.what(), client::TransferStage::eNone});

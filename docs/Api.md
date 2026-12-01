@@ -204,11 +204,12 @@ curl -s "http://127.0.0.1:8450/v1/transfers/4c2e81d07a5b9f13?peer=<fingerprint>"
  "stage": "receiving", "bytes": 1048576, "total": 3145728, "path": "/var/lib/bazarish/bot-files/received.pdf"}
 ```
 
-`state` is `requested`, `running`, `done` or `failed`, the last with an `error`; `stage`
-names the step it is at. `bytes` and `total` count what crosses the network: the file
-encrypted, which is 1 to 16 bytes longer than its `size`. Each change of `state` is an event of the kind `transfer`
+`state` is `requested`, `running`, `done`, `failed` (with an `error`) or `stopped`; `stage`
+names the step it is at. `bytes` and `total` count the file's bytes. Each change of `state` is an event of the kind `transfer`
 carrying the new state, so a long poll waits for `done` without asking. A file this
-account sent shows the same while the peer fetches it, with the `direction` `send`.
+account sent shows the same while the peer fetches it, with the `direction` `send`; its
+`stage` is `seeding`, `not-seeded` or `file-missing` between fetches. A sent file is seeded
+for an hour, and again for an hour whenever its recipient asks for it.
 Transfers are remembered from the moment the account opens.
 
 ### The menu

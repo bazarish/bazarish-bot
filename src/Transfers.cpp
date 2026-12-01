@@ -14,6 +14,8 @@ const char* transferStateName(const client::TransferState state)
         return "done";
     case client::TransferState::eFailed:
         return "failed";
+    case client::TransferState::eStopped:
+        return "stopped";
     }
     return "failed";
 }
@@ -35,14 +37,18 @@ const char* transferStageName(const client::TransferStage stage)
         return "making-address";
     case client::TransferStage::ePublishing:
         return "publishing";
-    case client::TransferStage::eWaiting:
-        return "waiting";
     case client::TransferStage::eSending:
         return "sending";
     case client::TransferStage::eConnecting:
         return "connecting";
     case client::TransferStage::eReceiving:
         return "receiving";
+    case client::TransferStage::eSeeding:
+        return "seeding";
+    case client::TransferStage::eNotSeeded:
+        return "not-seeded";
+    case client::TransferStage::eFileMissing:
+        return "file-missing";
     }
     return "";
 }
