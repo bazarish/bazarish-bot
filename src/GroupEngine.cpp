@@ -35,9 +35,14 @@ constexpr const char* kTypeAudio = "audio";
 constexpr const char* kTypeFile = "file";
 constexpr const char* kTypeMembersAsk = "group.members.ask";
 
+bool isFileLike(const std::string& type)
+{
+    return type == kTypeFile || type == client::kTypeVideo || type == client::kTypeMusic;
+}
+
 bool isPost(const std::string& type)
 {
-    return type == kTypeText || type == kTypeImage || type == kTypeAudio || type == kTypeFile;
+    return type == kTypeText || type == kTypeImage || type == kTypeAudio || isFileLike(type);
 }
 
 // A file as members get it: its seeders are found only at the group's node.
@@ -382,7 +387,7 @@ void GroupEngine::onIncoming(const client::IncomingMessage& message)
     if (!message.sentByUs && message.contentType == "contact.request") {
         prefetched.offeredName = link_.name(message.fromFingerprint);
     }
-    if (!message.sentByUs && message.contentType == kTypeFile && !message.fileOfferJson.empty()) {
+    if (!message.sentByUs && isFileLike(message.contentType) && !message.fileOfferJson.empty()) {
         prefetched.offer = nlohmann::json::parse(message.fileOfferJson);
         prefetched.dht = openDht();
     }
@@ -536,7 +541,7 @@ void GroupEngine::handleLocked(
     if (message.contentType == "edit") {
         std::optional<Post> post = store_.post(message.refId);
         if (post && post->author == peer && !post->deleted
-            && (post->type == kTypeText || post->type == kTypeImage || post->type == kTypeFile)) {
+            && (post->type == kTypeText || post->type == kTypeImage || isFileLike(post->type))) {
             post->text = message.text;
             post->edited = true;
             store_.updatePost(*post);
