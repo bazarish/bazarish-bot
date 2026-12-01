@@ -201,6 +201,10 @@ void Account::bringUp()
             });
         group->setKeepsHistory(settings_.keepsHistory(id_));
     }
+    std::shared_ptr<SeederEngine> seeder;
+    if (settings_.kind(id_) == Settings::AccountKind::eSeeder) {
+        seeder = std::make_shared<SeederEngine>(accountFile_, seederLink(), []() { return nowMillis(); });
+    }
 
     lastAliasErrandMs_ = 0;
     lastRenewalMs_ = 0;
@@ -219,6 +223,7 @@ void Account::bringUp()
         transcript_ = std::move(transcript);
         transfers_ = std::move(transfers);
         group_ = std::move(group);
+        seeder_ = std::move(seeder);
         started = group_;
         for (const client::UnsentRow& row : transcript_->unfinished()) {
             if (!session_->watchDelivery(row.peer, row.e2eId, statusWatch(row.peer, row.e2eId))) {
@@ -228,6 +233,9 @@ void Account::bringUp()
     }
     if (started != nullptr) {
         started->start();
+    }
+    if (const std::shared_ptr<SeederEngine> held = seeder_; held != nullptr) {
+        held->start();
     }
     {
         const std::lock_guard<std::mutex> lock(stateMutex_);
@@ -284,6 +292,14 @@ void Account::close()
     if (group != nullptr) {
         group->stop();
     }
+    std::shared_ptr<SeederEngine> seeder;
+    {
+        const std::lock_guard<std::mutex> lock(sessionMutex_);
+        seeder = seeder_;
+    }
+    if (seeder != nullptr) {
+        seeder->stop();
+    }
     std::unique_ptr<client::Session> session;
     {
         const std::lock_guard<std::mutex> lock(stateMutex_);
@@ -307,6 +323,7 @@ void Account::close()
     {
         const std::lock_guard<std::mutex> lock(sessionMutex_);
         group_.reset();
+        seeder_.reset();
     }
 }
 
@@ -401,6 +418,41 @@ GroupLink Account::groupLink(client::RelayFitter fitting)
         openSession().askToSeed(peer, infoHash);
     };
     return link;
+}
+
+SeederLink Account::seederLink()
+{
+    SeederLink link;
+    link.accept = [this](const std::string& peer) {
+        const std::lock_guard<std::mutex> lock(sessionMutex_);
+        openSession().acceptContactRequest(peer);
+    };
+    link.tell = [this](const std::string& peer, const client::SeederState& state) {
+        const std::lock_guard<std::mutex> lock(sessionMutex_);
+        openSession().sendSeederState(peer, state, client::newMessageId(), {});
+    };
+    link.askToSeed = [this](const std::string& peer, const std::string& infoHash) {
+        const std::lock_guard<std::mutex> lock(sessionMutex_);
+        openSession().askToSeed(peer, infoHash);
+    };
+    link.openHost = [this](const Bytes& keys, const std::filesystem::path& stateDir) {
+        const std::lock_guard<std::mutex> lock(sessionMutex_);
+        return openSession().openSeedHost(keys, stateDir);
+    };
+    link.forget = [this](const std::string& peer) {
+        const std::lock_guard<std::mutex> lock(sessionMutex_);
+        openSession().removeContact(peer);
+    };
+    return link;
+}
+
+std::shared_ptr<SeederEngine> Account::seeder() const
+{
+    const std::lock_guard<std::mutex> lock(sessionMutex_);
+    if (seeder_ == nullptr) {
+        throw std::runtime_error("this account is not a seeder, or it is not open");
+    }
+    return seeder_;
 }
 
 std::string Account::postToGroup(const std::string& text)
@@ -753,8 +805,20 @@ bool Account::drainMailbox()
         return true;
     }
 
+    std::shared_ptr<SeederEngine> seeder;
+    {
+        const std::lock_guard<std::mutex> lock(sessionMutex_);
+        seeder = seeder_;
+    }
     bool wrote = false;
     for (const client::IncomingMessage& item : arrived) {
+        if (seeder != nullptr) {
+            try {
+                seeder->onIncoming(item);
+            } catch (const std::exception& error) {
+                log::warn("account {}: seeder: {}", id_, error.what());
+            }
+        }
         try {
             const std::lock_guard<std::mutex> lock(sessionMutex_);
             if (transcript_ == nullptr) {

@@ -30,7 +30,7 @@ public:
     explicit Settings(std::filesystem::path file);
 
     enum class Transport { eEmbedded, eSam };
-    enum class AccountKind { eBot, eGroup };
+    enum class AccountKind { eBot, eGroup, eSeeder };
 
     Transport transport() const;
     std::string samHost() const;

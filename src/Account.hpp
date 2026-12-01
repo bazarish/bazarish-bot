@@ -3,6 +3,7 @@
 
 #include "FileRules.hpp"
 #include "GroupEngine.hpp"
+#include "SeederEngine.hpp"
 #include "ServerSide.hpp"
 #include "Settings.hpp"
 #include "Transcript.hpp"
@@ -61,6 +62,7 @@ public:
 
     Settings::AccountKind kind() const;
     std::shared_ptr<GroupEngine> group() const;
+    std::shared_ptr<SeederEngine> seeder() const;
     std::string postToGroup(const std::string& text);
 
     Bytes exportBundle(const std::string& bundlePassphrase);
@@ -181,6 +183,7 @@ private:
     std::string sendLine(Line line, const SendFn& send);
     client::DeliveryWatch statusWatch(const std::string& peer, const std::string& messageId);
     GroupLink groupLink(client::RelayFitter fitting);
+    SeederLink seederLink();
     void refuseOwnFingerprint(const std::string& peer) const;
     void noteAliases(const client::Session& session);
     void startAliasErrand(client::Session::AliasErrandContext context, bool byHand);
@@ -198,6 +201,7 @@ private:
     std::shared_ptr<Transfers> transfers_;
     const std::shared_ptr<const client::FileSource> files_ = client::localFiles();
     std::shared_ptr<GroupEngine> group_;
+    std::shared_ptr<SeederEngine> seeder_;
     // A group's DHT node for the files posted in it; opened on first use.
     std::shared_ptr<bazarish::i2p::TorrentHost> groupDht_;
 

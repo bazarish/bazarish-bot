@@ -151,6 +151,11 @@ public:
         return "A message of the type " + rawType + " this host does not know.";
     }
     std::string unreadable() const override { return "A message could not be read"; }
+    std::string seederService(const bool accepting) const override
+    {
+        return accepting ? "The seeder accepts your files" : "The seeder does not accept your files";
+    }
+
     std::string callRecord(const bool incoming, const std::string& outcome) const override
     {
         const std::string call = incoming ? "Incoming call " : "Outgoing call ";

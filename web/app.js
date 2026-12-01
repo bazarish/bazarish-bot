@@ -27,9 +27,26 @@ const kAliasSigil = "!";
 const kKinds = [
     ["bot", N_("Bot")],
     ["group", N_("Group")],
+    ["seeder", N_("Seeder")],
 ];
+const kBytesPerGigabyte = 1024 * 1024 * 1024;
+const kSeederServices = {
+    pending: N_("Waiting for approval"),
+    active: N_("Served"),
+    suspended: N_("Suspended"),
+};
 const kAccountViews = [
     ["overview", N_("Overview")],
+    ["chats", N_("Chats")],
+    ["contacts", N_("Contacts")],
+    ["aliases", N_("Aliases")],
+    ["sign", N_("Sign")],
+    ["api", N_("API")],
+    ["account", N_("Account")],
+];
+const kSeederViews = [
+    ["overview", N_("Overview")],
+    ["seeder", N_("Seeder")],
     ["chats", N_("Chats")],
     ["contacts", N_("Contacts")],
     ["aliases", N_("Aliases")],
@@ -191,6 +208,11 @@ function kindPicker(value) {
     return picker;
 }
 
+function kindLabel(kind) {
+    const known = kKinds.find(([name]) => name === kind);
+    return known ? known[1] : kind;
+}
+
 function kindHint() {
     return node("p", "hint",
         t("A bot writes to each contact from a separate address. A group writes to all members from one address. Its posts arrive faster, and a server holding several members sees that they share a group."));
@@ -225,7 +247,7 @@ async function drawSidebar() {
         link.append(node("span", "dot " + (account.running ? "is-up" : "is-down")));
         link.append(node("span", "account-name", labelOf(account)));
         link.append(node("span", "tag" + (account.kind === "group" ? " is-key" : ""),
-            t(account.kind === "group" ? "Group" : "Bot")));
+            t(kindLabel(account.kind))));
         if (!account.enabled) {
             link.append(node("span", "tag", t("off")));
         }
@@ -270,11 +292,14 @@ function accountMenu(account) {
 }
 
 function viewsFor(account) {
-    return account && account.kind === "group" ? kGroupViews : kAccountViews;
+    if (account && account.kind === "group") {
+        return kGroupViews;
+    }
+    return account && account.kind === "seeder" ? kSeederViews : kAccountViews;
 }
 
 function viewLabel(name) {
-    const known = kAccountViews.concat(kGroupViews).find(([view]) => view === name);
+    const known = kAccountViews.concat(kGroupViews, kSeederViews).find(([view]) => view === name);
     return known ? t(known[1]) : name;
 }
 
@@ -310,7 +335,7 @@ async function viewOverview() {
     head.append(node("span", "dot is-up"));
     head.append(node("span", "card-name", account.name || t("unnamed account")));
     head.append(node("span", "tag" + (account.kind === "group" ? " is-key" : ""),
-        t(account.kind === "group" ? "Group" : "Bot")));
+        t(kindLabel(account.kind))));
     identity.append(head);
     identity.append(facts([
         [t("Fingerprint"), account.fingerprint],
@@ -2023,6 +2048,111 @@ async function viewMembers() {
     return view;
 }
 
+function gigabytes(bytes) {
+    return Math.round(bytes / kBytesPerGigabyte * 100) / 100;
+}
+
+async function viewSeeder() {
+    const view = node("section", "view");
+    view.append(node("h1", "view-title", t("Seeder")));
+    const state = await call("GET", base() + "/seeder");
+
+    const box = node("div", "form");
+    const autoLine = node("label", "check");
+    const autoAccept = node("input");
+    autoAccept.type = "checkbox";
+    autoAccept.checked = state.config.autoAccept;
+    autoLine.append(autoAccept, node("span", null, t("Serve new users without approval")));
+    const quota = node("input", "field field-narrow");
+    quota.type = "number";
+    quota.min = "0";
+    quota.step = "0.01";
+    quota.value = String(gigabytes(state.config.defaultQuota));
+    const said = node("p", "hint");
+    const save = node("button", "btn", t("Save"));
+    save.onclick = async () => {
+        save.disabled = true;
+        said.textContent = "";
+        try {
+            await call("POST", base() + "/seeder", {autoAccept: autoAccept.checked,
+                defaultQuota: Math.round(Number(quota.value) * kBytesPerGigabyte)});
+            said.textContent = t("Saved");
+        } catch (error) {
+            showError(said, error);
+        }
+        save.disabled = false;
+    };
+    const footer = node("p", "form-footer");
+    footer.append(save);
+    box.append(autoLine, node("label", "field-label", t("Quota for a new user, GB")), quota, footer, said);
+    view.append(box);
+
+    view.append(node("p", "field-label", t("Users")));
+    const rows = node("div", "rows");
+    view.append(rows);
+    const act = async (button, body) => {
+        button.disabled = true;
+        try {
+            await call("POST", base() + "/seeder/users", body);
+        } catch (error) {
+            showError(said, error);
+        }
+        await refresh();
+    };
+    const refresh = async () => {
+        const users = await call("GET", base() + "/seeder").then((fresh) => fresh.users);
+        rows.textContent = "";
+        if (users.length === 0) {
+            rows.append(node("p", "empty", t("Nobody uses this seeder yet")));
+        }
+        for (const user of users) {
+            const row = node("div", "row is-static");
+            const keys = node("span", "row-keys");
+            keys.append(node("span", "row-key", names[user.fingerprint] || shortFingerprint(user.fingerprint)));
+            const fingerprint = node("span", "row-dest", shortFingerprint(user.fingerprint));
+            fingerprint.dataset.copy = user.fingerprint;
+            keys.append(fingerprint);
+            keys.append(node("span", "row-intro", t("%1 of %2, files: %3",
+                bytesText(user.used), bytesText(user.quota), user.files)));
+            const tags = node("span", "row-tags");
+            tags.append(node("span", "tag" + (user.service === "active" ? " is-key" : ""),
+                t(kSeederServices[user.service] || user.service)));
+            const actions = node("span", "row-actions");
+            const own = node("input", "field field-narrow");
+            own.type = "number";
+            own.min = "0";
+            own.step = "0.01";
+            own.value = String(gigabytes(user.quota));
+            const setQuota = node("button", "btn btn-quiet btn-small", t("Set quota"));
+            setQuota.type = "button";
+            setQuota.onclick = () => act(setQuota, {fingerprint: user.fingerprint,
+                quota: Math.round(Number(own.value) * kBytesPerGigabyte)});
+            const serve = node("button", "btn btn-small",
+                t(user.service === "active" ? "Suspend" : "Serve"));
+            serve.type = "button";
+            serve.onclick = () => act(serve, {fingerprint: user.fingerprint,
+                service: user.service === "active" ? "suspended" : "active"});
+            const remove = node("button", "btn btn-quiet btn-small", t("Remove"));
+            remove.type = "button";
+            remove.onclick = async () => {
+                remove.disabled = true;
+                try {
+                    await call("DELETE", base() + "/seeder/users/" + encodeURIComponent(user.fingerprint));
+                } catch (error) {
+                    showError(said, error);
+                }
+                await refresh();
+            };
+            actions.append(own, setQuota, serve, remove);
+            row.append(keys, tags, actions);
+            rows.append(row);
+        }
+        decorateCopies(rows);
+    };
+    await refresh();
+    return view;
+}
+
 async function viewRequests() {
     const view = node("section", "view");
     view.append(node("h1", "view-title", t("Requests")));
@@ -2367,6 +2497,7 @@ const views = {
     account: viewAccount,
     group: viewGroup,
     members: viewMembers,
+    seeder: viewSeeder,
     requests: viewRequests,
     posts: viewPosts,
     add: viewAdd,
@@ -2389,7 +2520,7 @@ async function render() {
         await drawSidebar();
         const summary = accounts.find((account) => account.id === accountId);
         const needsOpen = ["chats", "contacts", "aliases", "sign", "api", "group", "members",
-            "requests", "posts"].includes(route.view);
+            "requests", "posts", "seeder"].includes(route.view);
         if (needsOpen && summary && !summary.running) {
             const waiting = node("section", "view");
             waiting.append(node("h1", "view-title", viewLabel(route.view)));

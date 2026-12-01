@@ -1,0 +1,67 @@
+// Bazarish project (c) 2026
+#pragma once
+
+#include "Database.hpp"
+
+#include <Seeder.hpp>
+
+#include <bazarish/Bytes.hpp>
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace bazarish::bot {
+
+inline constexpr std::uint64_t kBytesPerGigabyte = 1024ULL * 1024 * 1024;
+inline constexpr std::uint64_t kDefaultSeederQuotaGigabytes = 10;
+inline constexpr std::uint64_t kDefaultSeederQuota = kDefaultSeederQuotaGigabytes * kBytesPerGigabyte;
+
+struct SeederConfig {
+    bool autoAccept = false;
+    std::uint64_t defaultQuota = kDefaultSeederQuota;
+};
+
+struct SeederUser {
+    std::string fingerprint;
+    client::SeederService service = client::SeederService::ePending;
+    std::uint64_t quota = 0;
+    std::int64_t timerSeconds = 0;
+    Bytes keys;
+    std::int64_t since = 0;
+};
+
+struct SeedFile {
+    std::string fingerprint;
+    std::string infoHash;
+    Bytes torrentFile;
+    std::vector<std::string> peers;
+    std::uint64_t size = 0;
+    std::int64_t acceptedAt = 0;
+};
+
+class SeederStore {
+public:
+    explicit SeederStore(const std::filesystem::path& file);
+
+    SeederConfig config() const;
+    void setConfig(const SeederConfig& config);
+
+    std::vector<SeederUser> users() const;
+    std::optional<SeederUser> user(const std::string& fingerprint) const;
+    void putUser(const SeederUser& user);
+    void removeUser(const std::string& fingerprint);
+
+    // Oldest first.
+    std::vector<SeedFile> files(const std::string& fingerprint) const;
+    void putFile(const SeedFile& file);
+    void removeFile(const std::string& fingerprint, const std::string& infoHash);
+    std::uint64_t used(const std::string& fingerprint) const;
+
+private:
+    Database database_;
+};
+
+}  // namespace bazarish::bot

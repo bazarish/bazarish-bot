@@ -270,7 +270,16 @@ window.bazarishMessages = {
         "waiting": "بانتظار الموافقة",
         "what this token is for": "الغرض من هذا الرمز",
         "you": "أنت",
-        "you: %1": "أنت: ⁦%1⁩"
+        "you: %1": "أنت: ⁦%1⁩",
+        "%1 of %2, files: %3": "⁦%1⁩ من ⁦%2⁩، الملفات: ⁦%3⁩",
+        "Nobody uses this seeder yet": "لا أحد يستخدم هذا الباذر بعد",
+        "Quota for a new user, GB": "حصة المستخدم الجديد، غيغابايت",
+        "Seeder": "الباذر",
+        "Serve new users without approval": "خدمة المستخدمين الجدد دون موافقة",
+        "Served": "قيد الخدمة",
+        "Set quota": "تعيين الحصة",
+        "Suspended": "موقوف",
+        "Users": "المستخدمون"
     },
     "es": {
         " · edited": " · editado",
@@ -542,7 +551,16 @@ window.bazarishMessages = {
         "waiting": "en espera",
         "what this token is for": "para qué es este token",
         "you": "tú",
-        "you: %1": "tú: %1"
+        "you: %1": "tú: %1",
+        "%1 of %2, files: %3": "%1 de %2, archivos: %3",
+        "Nobody uses this seeder yet": "Nadie usa este seeder todavía",
+        "Quota for a new user, GB": "Cuota de un usuario nuevo, GB",
+        "Seeder": "Seeder",
+        "Serve new users without approval": "Atender a usuarios nuevos sin aprobación",
+        "Served": "Atendido",
+        "Set quota": "Fijar cuota",
+        "Suspended": "Suspendido",
+        "Users": "Usuarios"
     },
     "ru": {
         " · edited": " · изменено",
@@ -814,7 +832,16 @@ window.bazarishMessages = {
         "waiting": "ждёт",
         "what this token is for": "для чего этот токен",
         "you": "вы",
-        "you: %1": "вы: %1"
+        "you: %1": "вы: %1",
+        "%1 of %2, files: %3": "%1 из %2, файлов: %3",
+        "Nobody uses this seeder yet": "Сидером пока никто не пользуется",
+        "Quota for a new user, GB": "Квота нового пользователя, ГБ",
+        "Seeder": "Сидер",
+        "Serve new users without approval": "Обслуживать новых пользователей без одобрения",
+        "Served": "Обслуживается",
+        "Set quota": "Задать квоту",
+        "Suspended": "Приостановлен",
+        "Users": "Пользователи"
     },
     "zh": {
         " · edited": " · 已编辑",
@@ -1086,6 +1113,15 @@ window.bazarishMessages = {
         "waiting": "等待中",
         "what this token is for": "此令牌的用途",
         "you": "你",
-        "you: %1": "你：%1"
+        "you: %1": "你：%1",
+        "%1 of %2, files: %3": "%1 / %2，文件：%3",
+        "Nobody uses this seeder yet": "尚无人使用此做种者",
+        "Quota for a new user, GB": "新用户配额（GB）",
+        "Seeder": "做种者",
+        "Serve new users without approval": "无需批准即为新用户服务",
+        "Served": "服务中",
+        "Set quota": "设置配额",
+        "Suspended": "已暂停",
+        "Users": "用户"
     }
 };

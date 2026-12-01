@@ -42,7 +42,7 @@ Every refusal is `{"error": "<what was wrong>"}` under one of these codes:
 
 | Route | What it does | Answer |
 |---|---|---|
-| `GET /v1/status` | the account's `fingerprint`, `name`, `kind` (`bot` or `group`), `enabled`, `history`, `status`, `destination`, the id of the last event, `lastEventId`, and the `link` to I2P | the account |
+| `GET /v1/status` | the account's `fingerprint`, `name`, `kind` (`bot`, `group` or `seeder`), `enabled`, `history`, `status`, `destination`, the id of the last event, `lastEventId`, and the `link` to I2P | the account |
 | `POST /v1/status` | `{"enabled": false}` switches the account off, `{"enabled": true}` on; `{"history": false}` stops keeping history, `{"history": true}` keeps it (*An account without history*) | like `GET /v1/status` |
 | `GET /v1/profile` | what contacts see of the account: its `name`, its text status `statusText`, and whether it has an `avatar` | `{"name": "...", "statusText": "...", "avatar": true}` |
 | `POST /v1/profile` | `{"statusText": "..."}` sets the text status, `{"statusText": ""}` clears it | like `GET /v1/profile` |
@@ -80,7 +80,7 @@ Every refusal is `{"error": "<what was wrong>"}` under one of these codes:
 A group account answers `/v1/status`, the `/v1/profile` routes, the `/v1/storage`
 routes and the `/v1/group` routes (*Groups*), and refuses every other route with `409`: its
 members' posts it relays itself. A bot account refuses the `/v1/group` routes
-with `409`.
+with `409`. The `/v1/seeder` routes answer only for a seeder account (*Seeders*).
 
 ### Switching the account off
 
@@ -394,6 +394,32 @@ curl -s -X POST http://127.0.0.1:8450/v1/group \
 ```json
 {"kind": "group", "joinMode": "approval", "historySize": 20,
  "contactRequests": true, "language": "en"}
+```
+
+## Seeders
+
+A seeder is an account of its own kind, made in the web interface
+(`docs-main/Seeder.md`). It keeps and seeds the torrents its users send, holding no
+key, and answers the bot routes as well, messages included. A token issued for it
+also opens:
+
+| Route | What it does | Answer |
+|---|---|---|
+| `GET /v1/seeder` | the settings and every user | `{"config": {...}, "users": [...]}` |
+| `POST /v1/seeder` | `{"autoAccept": true, "defaultQuota": <bytes>}`, any of them | the settings |
+| `POST /v1/seeder/users` | `{"fingerprint": "...", "service": "active"}` serves a user, `"suspended"` stops serving, `"pending"` puts the user back to wait; `{"fingerprint": "...", "quota": <bytes>}` sets the quota, deleting the user's oldest files that no longer fit | every user |
+| `DELETE /v1/seeder/users/{fingerprint}` | removes the user, every file of theirs and the contact | `{"removed": "..."}` |
+
+A user row is `{"fingerprint", "service", "quota", "used", "files", "seeding",
+"timerSeconds", "host", "since"}`: `seeding` counts the files whole and seeded,
+`timerSeconds` is the auto-delete timer the user set in the chat, and `host` the
+b32 the user's files are seeded from. A new user waits as `pending`, or is served
+at once with `autoAccept`, and gets `defaultQuota`.
+
+```bash
+curl -s -X POST http://127.0.0.1:8450/v1/seeder/users \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"fingerprint": "'"$USER_FP"'", "service": "active", "quota": 53687091200}'
 ```
 
 ## A bot in ten lines

@@ -35,6 +35,8 @@ add_library(bazarish_bot_lib STATIC
     src/GroupCopy.cpp
     src/GroupEngine.cpp
     src/GroupStore.cpp
+    src/SeederEngine.cpp
+    src/SeederStore.cpp
     src/NameRules.cpp
     src/PictureRules.cpp
     src/KeyboardRules.cpp
@@ -79,6 +81,7 @@ bazarish_bot_add_test(TestSettings)
 bazarish_bot_add_test(TestBotAccount)
 bazarish_bot_add_test(TestTranscript)
 bazarish_bot_add_test(TestGroupEngine)
+bazarish_bot_add_test(TestSeederEngine)
 bazarish_bot_add_test(TestNameRules)
 bazarish_bot_add_test(TestPictureRules)
 bazarish_bot_add_test(TestFileRules)

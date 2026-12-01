@@ -5,9 +5,10 @@ talks to that API and never to the protocol: a bot is written against
 `POST /v1/messages`.
 
 One daemon holds any number of accounts on one I2P router, like the desktop
-client does. Each account is a **bot** or a **group**. A group account is a
-group or channel host (`docs-main/Groups.md`), run from the web interface; a
-bot account is driven by the REST API (see [docs/Design.md](docs/Design.md)).
+client does. Each account is a **bot**, a **group** or a **seeder**. A group account
+is a group or channel host (`docs-main/Groups.md`), run from the web interface; a
+seeder keeps and seeds its users' torrents (`docs-main/Seeder.md`); a bot account is
+driven by the REST API (see [docs/Design.md](docs/Design.md)).
 
 It is self-hosting. The daemon carries the accounts' mailboxes and federates on
 each account's own destination, so a bot depends on no one else's server for its

@@ -31,13 +31,28 @@ std::string transportName(const Settings::Transport transport)
 
 std::string accountKindName(const Settings::AccountKind kind)
 {
-    return kind == Settings::AccountKind::eGroup ? "group" : "bot";
+    switch (kind) {
+    case Settings::AccountKind::eGroup:
+        return "group";
+    case Settings::AccountKind::eSeeder:
+        return "seeder";
+    case Settings::AccountKind::eBot:
+        break;
+    }
+    return "bot";
 }
 
 bazarish::AccountKind storedAccountKind(const Settings::AccountKind kind)
 {
-    return kind == Settings::AccountKind::eGroup ? bazarish::AccountKind::eChat
-                                                 : bazarish::AccountKind::eBot;
+    switch (kind) {
+    case Settings::AccountKind::eGroup:
+        return bazarish::AccountKind::eChat;
+    case Settings::AccountKind::eSeeder:
+        return bazarish::AccountKind::eSeeder;
+    case Settings::AccountKind::eBot:
+        break;
+    }
+    return bazarish::AccountKind::eBot;
 }
 
 Settings::AccountKind hostedAccountKind(const bazarish::AccountKind stored)
@@ -47,6 +62,8 @@ Settings::AccountKind hostedAccountKind(const bazarish::AccountKind stored)
         return Settings::AccountKind::eBot;
     case bazarish::AccountKind::eChat:
         return Settings::AccountKind::eGroup;
+    case bazarish::AccountKind::eSeeder:
+        return Settings::AccountKind::eSeeder;
     case bazarish::AccountKind::eUser:
         break;
     }
@@ -60,6 +77,9 @@ std::optional<Settings::AccountKind> accountKindFromName(const std::string& name
     }
     if (name == "group") {
         return Settings::AccountKind::eGroup;
+    }
+    if (name == "seeder") {
+        return Settings::AccountKind::eSeeder;
     }
     return std::nullopt;
 }

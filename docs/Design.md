@@ -16,11 +16,11 @@ a destination of its own, so the accounts here are no easier to tie together
 than accounts on any other server. An API token opens the one account it was
 issued for; the web interface is the operator's and sees every account.
 
-## Bot and group
+## Bot, group and seeder
 
-Every account is one of two kinds, chosen when it is added and fixed from then
+Every account is one of three kinds, chosen when it is added and fixed from then
 on: a group with members cannot meaningfully become a bot again. The account
-database stores it, and its contact card says it as `bot` or `chat`
+database stores it, and its contact card says it as `bot`, `chat` or `seeder`
 (`docs-main`, `Identity.md`). A backup whose account was made as another kind is
 refused, a client's `user` account among them.
 
@@ -33,8 +33,12 @@ refused, a client's `user` account among them.
   mailboxes and learns they share a group, though not which. The protocol
   allows this for a group host and nobody else (`docs-main`,
   `api/Federation.md`).
+- A **seeder** sends as a bot does. It seeds each user's files from a destination
+  of that user's own, made when the user first writes, so the files of different
+  users are not linked by address (`docs-main`, `Seeder.md`). The files lie under
+  the state directory, next to the account database.
 
-Contact requests leave from an address of their own in both kinds. The shared
+Contact requests leave from an address of their own in every kind. The shared
 address lives by the same rule as any other: an hour at most, and closed after
 ten minutes without a delivery.
 

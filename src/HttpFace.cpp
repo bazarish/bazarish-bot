@@ -285,11 +285,28 @@ nlohmann::json peersJson(const std::vector<Account::Peer>& peers)
 }
 
 
+nlohmann::json seederConfigJson(const SeederConfig& config)
+{
+    return {{"autoAccept", config.autoAccept}, {"defaultQuota", config.defaultQuota}};
+}
+
+nlohmann::json seederUsersJson(const std::vector<SeederUserView>& users)
+{
+    nlohmann::json rows = nlohmann::json::array();
+    for (const SeederUserView& view : users) {
+        rows.push_back({{"fingerprint", view.user.fingerprint},
+            {"service", client::seederServiceName(view.user.service)}, {"quota", view.user.quota},
+            {"used", view.used}, {"files", view.files}, {"seeding", view.seeding},
+            {"timerSeconds", view.user.timerSeconds}, {"host", view.host}, {"since", view.user.since}});
+    }
+    return rows;
+}
+
 Settings::AccountKind kindParam(const nlohmann::json& body)
 {
     const auto kind = accountKindFromName(body.value("kind", std::string("bot")));
     if (!kind) {
-        throw std::runtime_error("an account is a \"bot\" or a \"group\"");
+        throw std::runtime_error("an account is a \"bot\", a \"group\" or a \"seeder\"");
     }
     return *kind;
 }
@@ -606,6 +623,45 @@ std::vector<SharedRoute> sharedRoutes()
                 }
                 account.react(peer, messageId, body.value("emoji", std::string()));
                 return http::jsonResponse({{"ok", true}});
+            }},
+        {Verb::eGet, "/seeder",
+            [](Account& account, const http::Request&, std::size_t) {
+                const std::shared_ptr<SeederEngine> seeder = account.seeder();
+                return http::jsonResponse(
+                    {{"config", seederConfigJson(seeder->config())}, {"users", seederUsersJson(seeder->users())}});
+            }},
+        {Verb::ePost, "/seeder",
+            [](Account& account, const http::Request& call, std::size_t) {
+                const nlohmann::json body = bazarish::parseJson(call.body);
+                const std::shared_ptr<SeederEngine> seeder = account.seeder();
+                SeederConfig config = seeder->config();
+                if (body.contains("autoAccept")) {
+                    config.autoAccept = body.at("autoAccept").get<bool>();
+                }
+                if (body.contains("defaultQuota")) {
+                    config.defaultQuota = body.at("defaultQuota").get<std::uint64_t>();
+                }
+                seeder->setConfig(config);
+                return http::jsonResponse(seederConfigJson(seeder->config()));
+            }},
+        {Verb::ePost, "/seeder/users",
+            [](Account& account, const http::Request& call, std::size_t) {
+                const nlohmann::json body = bazarish::parseJson(call.body);
+                const std::string fingerprint = body.value("fingerprint", std::string());
+                const std::shared_ptr<SeederEngine> seeder = account.seeder();
+                if (body.contains("service")) {
+                    seeder->setService(
+                        fingerprint, client::seederServiceFromName(body.at("service").get<std::string>()));
+                }
+                if (body.contains("quota")) {
+                    seeder->setQuota(fingerprint, body.at("quota").get<std::uint64_t>());
+                }
+                return http::jsonResponse(seederUsersJson(seeder->users()));
+            }},
+        {Verb::eDelete, "/seeder/users/{segment}",
+            [](Account& account, const http::Request& call, const std::size_t first) {
+                account.seeder()->removeUser(call.captures.at(first));
+                return http::jsonResponse({{"removed", call.captures.at(first)}});
             }},
         {Verb::eGet, "/group",
             [](Account& account, const http::Request&, std::size_t) {
