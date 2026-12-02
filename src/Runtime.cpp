@@ -12,6 +12,8 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -227,9 +229,13 @@ std::int64_t Runtime::uptimeSeconds() const
 
 Runtime::RouterReport Runtime::routerReport()
 {
-    i2p::Router& engine = router();
     RouterReport report;
     report.transport = settings_.transport();
+    const std::optional<std::reference_wrapper<i2p::Router>> running = client::sharedI2pRouterIfRunning();
+    if (!running.has_value()) {
+        return report;
+    }
+    i2p::Router& engine = running->get();
     report.running = engine.running();
     report.online = report.running && engine.ready();
     report.counted = engine.capabilities().routerCounters;
