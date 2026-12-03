@@ -264,7 +264,7 @@ Line Transcript::lineOf(const client::StoredMessage& row) const
     line.status = statusOf(row.status);
     line.author = row.author;
     line.fromHost = row.fromHost;
-    if (row.type == client::kTypeFile || row.type == client::kTypeVideo || row.type == client::kTypeMusic) {
+    if (row.type == client::kTypeFile || row.type == client::kTypeVideo) {
         if (line.text.empty()) {
             line.text = row.attName;
         }

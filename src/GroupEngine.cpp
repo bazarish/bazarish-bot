@@ -37,7 +37,7 @@ constexpr const char* kTypeMembersAsk = "group.members.ask";
 
 bool isFileLike(const std::string& type)
 {
-    return type == kTypeFile || type == client::kTypeVideo || type == client::kTypeMusic;
+    return type == kTypeFile || type == client::kTypeVideo;
 }
 
 bool isPost(const std::string& type)

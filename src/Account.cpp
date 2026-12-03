@@ -391,7 +391,7 @@ GroupLink Account::groupLink(client::RelayFitter fitting)
         if (type == client::kTypeImage) {
             return session.picture(id);
         }
-        if (type == client::kTypeFile || type == client::kTypeVideo || type == client::kTypeMusic) {
+        if (type == client::kTypeFile || type == client::kTypeVideo) {
             return session.fileBytes(id);
         }
         return session.voice(id);
