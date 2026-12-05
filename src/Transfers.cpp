@@ -43,12 +43,16 @@ const char* transferStageName(const client::TransferStage stage)
         return "connecting";
     case client::TransferStage::eReceiving:
         return "receiving";
+    case client::TransferStage::ePaused:
+        return "paused";
     case client::TransferStage::eSeeding:
         return "seeding";
     case client::TransferStage::eNotSeeded:
         return "not-seeded";
     case client::TransferStage::eFileMissing:
         return "file-missing";
+    case client::TransferStage::eFileChanged:
+        return "file-changed";
     }
     return "";
 }
