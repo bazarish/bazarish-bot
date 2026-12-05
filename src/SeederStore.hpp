@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -18,6 +19,7 @@ namespace bazarish::bot {
 inline constexpr std::uint64_t kBytesPerGigabyte = 1024ULL * 1024 * 1024;
 inline constexpr std::uint64_t kDefaultSeederQuotaGigabytes = 10;
 inline constexpr std::uint64_t kDefaultSeederQuota = kDefaultSeederQuotaGigabytes * kBytesPerGigabyte;
+inline constexpr std::uint64_t kMaxSeederQuota = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
 
 struct SeederConfig {
     bool autoAccept = false;
@@ -36,9 +38,8 @@ struct SeederUser {
 struct SeedFile {
     std::string fingerprint;
     std::string infoHash;
-    Bytes torrentFile;
     std::vector<std::string> peers;
-    std::uint64_t size = 0;
+    std::uint64_t quotaBytes = 0;
     std::int64_t acceptedAt = 0;
 };
 
@@ -56,7 +57,8 @@ public:
 
     // Oldest first.
     std::vector<SeedFile> files(const std::string& fingerprint) const;
-    void putFile(const SeedFile& file);
+    Bytes torrentFile(const std::string& fingerprint, const std::string& infoHash) const;
+    void putFile(const SeedFile& file, const Bytes& torrentFile);
     void removeFile(const std::string& fingerprint, const std::string& infoHash);
     std::uint64_t used(const std::string& fingerprint) const;
 

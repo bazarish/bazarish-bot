@@ -285,6 +285,14 @@ nlohmann::json peersJson(const std::vector<Account::Peer>& peers)
 }
 
 
+std::uint64_t quotaOf(const nlohmann::json& value)
+{
+    if (!value.is_number_unsigned() || value.get<std::uint64_t>() > kMaxSeederQuota) {
+        throw std::invalid_argument("a quota is a whole number of bytes, at most " + std::to_string(kMaxSeederQuota));
+    }
+    return value.get<std::uint64_t>();
+}
+
 nlohmann::json seederConfigJson(const SeederConfig& config)
 {
     return {{"autoAccept", config.autoAccept}, {"defaultQuota", config.defaultQuota}};
@@ -639,7 +647,7 @@ std::vector<SharedRoute> sharedRoutes()
                     config.autoAccept = body.at("autoAccept").get<bool>();
                 }
                 if (body.contains("defaultQuota")) {
-                    config.defaultQuota = body.at("defaultQuota").get<std::uint64_t>();
+                    config.defaultQuota = quotaOf(body.at("defaultQuota"));
                 }
                 seeder->setConfig(config);
                 return http::jsonResponse(seederConfigJson(seeder->config()));
@@ -654,7 +662,7 @@ std::vector<SharedRoute> sharedRoutes()
                         fingerprint, client::seederServiceFromName(body.at("service").get<std::string>()));
                 }
                 if (body.contains("quota")) {
-                    seeder->setQuota(fingerprint, body.at("quota").get<std::uint64_t>());
+                    seeder->setQuota(fingerprint, quotaOf(body.at("quota")));
                 }
                 return http::jsonResponse(seederUsersJson(seeder->users()));
             }},

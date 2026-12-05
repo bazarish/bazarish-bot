@@ -10,13 +10,19 @@
 
 #include <nlohmann/json.hpp>
 
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <set>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -34,19 +40,65 @@ constexpr int kHalfPercent = 50;
 constexpr int kTwoPeers = 2;
 constexpr const char* kPeer = "dlkbeyqjykssca6o7qlbwgq4fr2hry7kw2ursn2sh3lt3acox6gqaaaa.b32.i2p";
 
+class Gate {
+public:
+    void close()
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        closed_ = true;
+    }
+    void open()
+    {
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            closed_ = false;
+        }
+        changed_.notify_all();
+    }
+    void pass()
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        waiting_ = true;
+        changed_.notify_all();
+        changed_.wait(lock, [this]() { return !closed_; });
+        waiting_ = false;
+    }
+    void awaitWaiter()
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        changed_.wait(lock, [this]() { return waiting_; });
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    bool closed_ = false;
+    bool waiting_ = false;
+};
+
 class FakeHost final : public i2p::TorrentHost {
 public:
+    explicit FakeHost(Gate& gate)
+        : gate_(gate)
+    {
+    }
+
     std::string host() const override { return kPeer; }
     bool ready() const override { return true; }
     void add(const i2p::TorrentAdd& torrent) override
     {
         const i2p::TorrentMeta meta = i2p::readTorrentFile(torrent.torrentFile);
+        const std::string infoHash = i2p::torrentHashText(meta.infoHash);
+        if (refused.contains(infoHash)) {
+            throw std::runtime_error("the engine would not take it");
+        }
         i2p::TorrentState state;
         state.infoHash = meta.infoHash;
         state.length = meta.length;
         state.left = meta.length;
         state.phase = i2p::TorrentPhase::eDownloading;
-        states_[i2p::torrentHashText(meta.infoHash)] = state;
+        states_[infoHash] = state;
+        dataDirs[infoHash] = torrent.dataDir;
     }
     void connect(const i2p::TorrentHash& infoHash, const std::vector<std::string>&) override
     {
@@ -57,6 +109,7 @@ public:
     void addDhtPeer(const i2p::TorrentHash&, const std::string&) override {}
     std::vector<i2p::TorrentState> states() const override
     {
+        gate_.pass();
         std::vector<i2p::TorrentState> all;
         for (const auto& [hash, state] : states_) {
             all.push_back(state);
@@ -76,9 +129,12 @@ public:
 
     std::map<std::string, int> dials;
     std::vector<std::string> removed;
+    std::map<std::string, fs::path> dataDirs;
+    std::set<std::string> refused;
     bool stopped = false;
 
 private:
+    Gate& gate_;
     std::map<std::string, i2p::TorrentState> states_;
 };
 
@@ -88,6 +144,8 @@ struct Fake {
     std::vector<std::string> asked;
     std::vector<std::string> forgotten;
     std::vector<std::shared_ptr<FakeHost>> hosts;
+    int failedOpens = 0;
+    Gate gate;
 
     std::vector<client::SeederState> take(const std::string& peer)
     {
@@ -112,7 +170,11 @@ SeederLink linkFor(Fake& fake)
     };
     link.askToSeed = [&fake](const std::string&, const std::string& infoHash) { fake.asked.push_back(infoHash); };
     link.openHost = [&fake](const Bytes&, const fs::path&) {
-        fake.hosts.push_back(std::make_shared<FakeHost>());
+        if (fake.failedOpens > 0) {
+            --fake.failedOpens;
+            throw std::runtime_error("no router yet");
+        }
+        fake.hosts.push_back(std::make_shared<FakeHost>(fake.gate));
         return fake.hosts.back();
     };
     link.forget = [&fake](const std::string& peer) { fake.forgotten.push_back(peer); };
@@ -131,20 +193,31 @@ client::IncomingMessage from(const std::string& peer, const std::string& type)
 struct Torrent {
     Bytes file;
     std::string infoHash;
+    std::uint64_t charged = 0;
 };
 
 Torrent torrentOf(const fs::path& dir, const std::string& name, const char fill)
 {
-    const fs::path path = dir / name;
+    const fs::path folder = dir / (name + "-" + fill);
+    fs::create_directories(folder);
+    const fs::path path = folder / name;
     std::ofstream(path, std::ios::binary) << std::string(kFileBytes, fill);
     const client::BuiltTorrent built = client::buildTorrent(path, {}, name);
-    return Torrent{built.content, i2p::torrentHashText(built.infoHash)};
+    return Torrent{built.content, i2p::torrentHashText(built.infoHash), kFileBytes + built.content.size()};
 }
 
 client::IncomingMessage seedOf(const std::string& peer, const Torrent& torrent)
 {
     client::IncomingMessage message = from(peer, client::kTypeSeed);
     message.seedJson = client::seedRequestToJson(client::SeedRequest{torrent.file, {kPeer}}).dump();
+    return message;
+}
+
+client::IncomingMessage stopOf(const std::string& peer, const std::string& infoHash, const bool all)
+{
+    client::IncomingMessage message = from(peer, client::kTypeSeedStop);
+    message.refId = infoHash;
+    message.seedStopAll = all;
     return message;
 }
 
@@ -158,12 +231,18 @@ std::optional<client::SeedFileState> fileIn(const client::SeederState& state, co
     return std::nullopt;
 }
 
-}  // namespace
+std::size_t filesOf(const SeederEngine& engine, const std::string& fingerprint)
+{
+    for (const SeederUserView& view : engine.users()) {
+        if (view.user.fingerprint == fingerprint) {
+            return view.files;
+        }
+    }
+    throw std::runtime_error("no such user");
+}
 
-int main()
-try {
-    const testutil::ScratchDir scratch("seeder");
-    const fs::path& dir = scratch.path();
+void checkLifecycle(const fs::path& dir)
+{
     std::int64_t now = 1000;
     Fake fake;
     const std::string ann = Identity::generate().fingerprint();
@@ -186,6 +265,7 @@ try {
     states = fake.take(ann);
     CHECK(states.size() == 1);
     CHECK(fileIn(states[0], first.infoHash)->phase == client::SeedPhase::eRefused);
+    engine.tick();
     CHECK(fake.hosts.empty());
 
     engine.setService(ann, client::SeederService::eActive);
@@ -197,13 +277,15 @@ try {
     CHECK(states[0].host.size() > 0);
 
     engine.onIncoming(seedOf(ann, first));
+    CHECK(fake.hosts.empty());
+    states = fake.take(ann);
+    CHECK(states.size() == 1);
+    CHECK(states[0].used == first.charged);
+    CHECK(fileIn(states[0], first.infoHash)->phase == client::SeedPhase::eConnecting);
+    engine.tick();
     CHECK(fake.hosts.size() == 1);
     FakeHost& host = *fake.hosts[0];
     CHECK(host.holds(first.infoHash));
-    states = fake.take(ann);
-    CHECK(states.size() == 1);
-    CHECK(states[0].used == kFileBytes);
-    CHECK(fileIn(states[0], first.infoHash)->phase == client::SeedPhase::eConnecting);
 
     host.state(first.infoHash).connections = 1;
     host.state(first.infoHash).downloaded = kFileBytes / 2;
@@ -233,8 +315,10 @@ try {
     CHECK(states.size() == 1);
     CHECK(fileIn(states[0], first.infoHash)->phase == client::SeedPhase::eEvicted);
     CHECK(fileIn(states[0], third.infoHash)->phase == client::SeedPhase::eConnecting);
-    CHECK(states[0].used == 2 * kFileBytes);
+    CHECK(states[0].used == second.charged + third.charged);
+    engine.tick();
     CHECK(!host.holds(first.infoHash));
+    CHECK(host.holds(second.infoHash) && host.holds(third.infoHash));
 
     engine.setQuota(ann, kFileBytes / 2);
     engine.onIncoming(from(ann, client::kTypeSeederAck));
@@ -246,9 +330,19 @@ try {
     engine.onIncoming(seedOf(ann, first));
     states = fake.take(ann);
     CHECK(fileIn(states[0], first.infoHash)->phase == client::SeedPhase::eTooLarge);
+    engine.setQuota(ann, kFileBytes);
+    engine.onIncoming(seedOf(ann, first));
+    states = fake.take(ann);
+    CHECK(fileIn(states[0], first.infoHash)->phase == client::SeedPhase::eTooLarge);
     engine.setQuota(ann, kQuota);
     fake.take(ann);
 
+    CHECK_THROWS(engine.setQuota(ann, std::numeric_limits<std::uint64_t>::max()));
+    CHECK_THROWS(engine.setConfig(SeederConfig{false, std::numeric_limits<std::uint64_t>::max()}));
+    CHECK(engine.users().at(0).user.quota == kQuota);
+    CHECK(engine.config().defaultQuota == kQuota);
+
+    fake.asked.clear();
     engine.onIncoming(seedOf(ann, second));
     fake.take(ann);
     engine.tick();
@@ -260,7 +354,6 @@ try {
     CHECK(fake.asked.size() == 1);
 
     engine.setService(ann, client::SeederService::eSuspended);
-    CHECK(host.stopped);
     engine.onIncoming(from(ann, client::kTypeSeederAck));
     states = fake.take(ann);
     CHECK(states.size() == 1);
@@ -268,6 +361,7 @@ try {
     CHECK(states[0].host.empty());
     CHECK(fileIn(states[0], second.infoHash)->phase == client::SeedPhase::ePaused);
     engine.tick();
+    CHECK(host.stopped);
     CHECK(fake.hosts.size() == 1);
 
     engine.setService(ann, client::SeederService::eActive);
@@ -281,17 +375,133 @@ try {
     now += kTimerSeconds * kSecondMs;
     engine.tick();
     CHECK(!fake.hosts[1]->holds(second.infoHash));
-    CHECK(engine.users().at(0).files == 0);
+    CHECK(filesOf(engine, ann) == 0);
 
     engine.onIncoming(seedOf(ann, third));
-    engine.onIncoming(from(ann, client::kTypeSeedStop));
-    CHECK(engine.users().at(0).files == 0);
+    engine.onIncoming(seedOf(ann, first));
+    engine.tick();
+    engine.onIncoming(stopOf(ann, {}, false));
+    CHECK(filesOf(engine, ann) == 2);
+    engine.onIncoming(stopOf(ann, third.infoHash, false));
+    CHECK(filesOf(engine, ann) == 1);
+    engine.tick();
     CHECK(!fake.hosts[1]->holds(third.infoHash));
+    CHECK(fake.hosts[1]->holds(first.infoHash));
+    engine.onIncoming(stopOf(ann, {}, true));
+    CHECK(filesOf(engine, ann) == 0);
+    engine.tick();
+    CHECK(!fake.hosts[1]->holds(first.infoHash));
 
     engine.onIncoming(seedOf(ann, first));
     engine.removeUser(ann);
     CHECK(fake.forgotten == std::vector<std::string>{ann});
     CHECK(engine.users().empty());
+    engine.tick();
+    CHECK(fake.hosts[1]->stopped);
+}
+
+void checkPaths(const fs::path& dir)
+{
+    const std::int64_t now = 1000;
+    Fake fake;
+    const std::string bea = Identity::generate().fingerprint();
+    const Torrent one = torrentOf(dir, "same.bin", 'x');
+    const Torrent other = torrentOf(dir, "same.bin", 'y');
+    CHECK(one.infoHash != other.infoHash);
+
+    const fs::path data = dir / ".seeder" / "paths" / bea / "data";
+    const fs::path stray = data / "left-behind";
+    fs::create_directories(stray);
+    std::ofstream(stray / "old.bin") << "old";
+
+    SeederEngine engine(dir / "paths.db", linkFor(fake), [&now]() { return now; });
+    engine.setConfig(SeederConfig{true, kQuota});
+    engine.onIncoming(seedOf(bea, one));
+    engine.onIncoming(seedOf(bea, other));
+    engine.tick();
+    CHECK(!fs::exists(stray));
+    FakeHost& host = *fake.hosts.at(0);
+    CHECK(host.dataDirs.at(one.infoHash) == data / one.infoHash);
+    CHECK(host.dataDirs.at(other.infoHash) == data / other.infoHash);
+    engine.onIncoming(stopOf(bea, one.infoHash, false));
+    engine.tick();
+    CHECK(host.removed == std::vector<std::string>{one.infoHash});
+    CHECK(host.holds(other.infoHash));
+
+    engine.setService(bea, client::SeederService::eSuspended);
+    engine.tick();
+    std::ofstream(data / other.infoHash / "same.bin") << "kept bytes";
+    engine.onIncoming(stopOf(bea, other.infoHash, false));
+    engine.tick();
+    CHECK(!fs::exists(data / other.infoHash));
+}
+
+void checkFailures(const fs::path& dir)
+{
+    std::int64_t now = 1000;
+    Fake fake;
+    const std::string cat = Identity::generate().fingerprint();
+    const std::string dan = Identity::generate().fingerprint();
+    const Torrent one = torrentOf(dir, "one.bin", 'o');
+    const Torrent two = torrentOf(dir, "two.bin", 't');
+
+    SeederEngine engine(dir / "failures.db", linkFor(fake), [&now]() { return now; });
+    engine.setConfig(SeederConfig{true, kQuota});
+    engine.onIncoming(seedOf(cat, one));
+    now += 1;
+    engine.onIncoming(seedOf(dan, one));
+    fake.take(cat);
+    fake.take(dan);
+    engine.onIncoming(from(cat, client::kTypeSeederAck));
+    engine.onIncoming(from(dan, client::kTypeSeederAck));
+
+    fake.failedOpens = 1;
+    engine.tick();
+    CHECK(fake.hosts.size() == 1);
+    CHECK(fake.hosts[0]->holds(one.infoHash));
+    engine.tick();
+    CHECK(fake.hosts.size() == 2);
+
+    FakeHost& danHost = *fake.hosts[0];
+    danHost.refused.insert(two.infoHash);
+    engine.onIncoming(seedOf(dan, two));
+    engine.tick();
+    CHECK(!danHost.holds(two.infoHash));
+    danHost.refused.clear();
+    engine.tick();
+    CHECK(danHost.holds(two.infoHash));
+}
+
+void checkUnlockedHost(const fs::path& dir)
+{
+    const std::int64_t now = 1000;
+    Fake fake;
+    const std::string fay = Identity::generate().fingerprint();
+    const Torrent one = torrentOf(dir, "slow.bin", 's');
+    SeederEngine engine(dir / "slow.db", linkFor(fake), [&now]() { return now; });
+    engine.setConfig(SeederConfig{true, kQuota});
+    engine.onIncoming(seedOf(fay, one));
+
+    fake.gate.close();
+    std::thread pump([&engine]() { engine.tick(); });
+    fake.gate.awaitWaiter();
+    CHECK(engine.users().size() == 1);
+    engine.onIncoming(from(fay, client::kTypeSeederAck));
+    engine.setQuota(fay, kQuota);
+    fake.gate.open();
+    pump.join();
+}
+
+}  // namespace
+
+int main()
+try {
+    const testutil::ScratchDir scratch("seeder");
+    const fs::path& dir = scratch.path();
+    checkLifecycle(dir);
+    checkPaths(dir);
+    checkFailures(dir);
+    checkUnlockedHost(dir);
     return 0;
 } catch (...) {
     return testutil::failed();

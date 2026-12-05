@@ -26,8 +26,6 @@ namespace bazarish::bot {
 
 inline constexpr std::int64_t kSeederTickMs = 5 * 1000;
 inline constexpr std::int64_t kSeederRedialMs = 30 * 1000;
-inline constexpr std::int64_t kSeederAskSeedEveryMs = 10 * 60 * 1000;
-inline constexpr std::int64_t kMsPerSecond = 1000;
 
 struct SeederLink {
     std::function<void(const std::string& peer)> accept;
@@ -74,17 +72,44 @@ private:
     using Actions = std::vector<std::function<void()>>;
     using FileKey = std::pair<std::string, std::string>;
 
+    struct Hosted {
+        std::shared_ptr<bazarish::i2p::TorrentHost> host;
+        std::set<std::string> added;
+    };
+    struct Served {
+        std::string fingerprint;
+        Bytes keys;
+        std::vector<std::string> held;
+        std::map<std::string, std::pair<Bytes, std::vector<std::string>>> toAdd;
+    };
+    struct Polled {
+        std::string fingerprint;
+        std::map<std::string, bazarish::i2p::TorrentState> states;
+        std::set<std::string> added;
+    };
+    struct Plan {
+        std::set<std::string> closing;
+        std::vector<FileKey> doomed;
+        std::set<std::string> forgotten;
+        std::vector<Served> served;
+    };
+
     SeederUser userLocked(const std::string& fingerprint);
     void seedLocked(const SeederUser& user, const client::IncomingMessage& message);
-    void stopLocked(const std::string& fingerprint, const std::string& infoHash);
+    void stopLocked(const std::string& fingerprint, const std::string& infoHash, bool all);
     void dropFileLocked(const SeedFile& file, std::optional<client::SeedPhase> told);
     void fitLocked(const SeederUser& user, std::uint64_t incoming);
-    void addLocked(const std::shared_ptr<bazarish::i2p::TorrentHost>& host, const SeedFile& file);
-    std::shared_ptr<bazarish::i2p::TorrentHost> hostLocked(const SeederUser& user);
-    void closeHostLocked(const std::string& fingerprint);
-    void pollLocked(const SeederUser& user, std::int64_t nowMs, Actions& actions);
+    void expireLocked(const SeederUser& user, std::int64_t nowMs);
+    Plan planLocked(std::int64_t nowMs);
+    std::optional<Polled> serve(const Served& served);
+    void applyLocked(const Polled& polled, std::int64_t nowMs, Actions& actions);
+    void closeHost(const std::string& fingerprint);
+    void dropData(const FileKey& file);
+    void sweepStrays(const std::string& fingerprint, const std::vector<std::string>& held) const;
     void noteLocked(const std::string& fingerprint, const client::SeedFileState& state);
+    void newsLocked(const std::string& fingerprint, const client::SeedFileState& state);
     void flushLocked(const std::string& fingerprint, Actions& actions);
+    void dueLocked();
     std::filesystem::path userDir(const std::string& fingerprint) const;
     std::filesystem::path dataDir(const std::string& fingerprint) const;
     void run(Actions& actions);
@@ -96,7 +121,7 @@ private:
     Clock clock_;
 
     mutable std::mutex mutex_;
-    std::map<std::string, std::shared_ptr<bazarish::i2p::TorrentHost>> hosts_;
+    std::map<std::string, Hosted> hosts_;
     std::map<FileKey, client::SeedFileState> live_;
     std::map<std::string, std::map<std::string, client::SeedFileState>> news_;
     std::set<std::string> headerNews_;
@@ -104,8 +129,12 @@ private:
     std::set<std::string> outstanding_;
     std::map<FileKey, std::int64_t> dialedAt_;
     std::map<FileKey, std::int64_t> askedAt_;
+    std::set<std::string> closing_;
+    std::vector<FileKey> doomed_;
+    std::set<std::string> forgotten_;
 
     std::condition_variable wake_;
+    bool due_ = false;
     bool stopping_ = false;
     std::thread pump_;
 };

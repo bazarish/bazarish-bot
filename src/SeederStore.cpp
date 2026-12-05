@@ -11,10 +11,13 @@ namespace {
 
 constexpr std::int64_t kConfigRow = 1;
 constexpr const char* kUserColumns = "fingerprint, service, quota, timerSeconds, keys, since";
-constexpr const char* kFileColumns = "fingerprint, infohash, torrent, peers, size, acceptedAt";
+constexpr const char* kFileColumns = "fingerprint, infohash, peers, size, acceptedAt";
 
 std::int64_t asNumber(const std::uint64_t value)
 {
+    if (value > kMaxSeederQuota) {
+        throw std::invalid_argument("seeder store: a size past what is kept");
+    }
     return static_cast<std::int64_t>(value);
 }
 
@@ -43,10 +46,9 @@ SeedFile readFile(const Statement& row)
     SeedFile file;
     file.fingerprint = row.text(0);
     file.infoHash = row.text(1);
-    file.torrentFile = row.blob(2);
-    file.peers = nlohmann::json::parse(row.text(3)).get<std::vector<std::string>>();
-    file.size = asSize(row.number(4));
-    file.acceptedAt = row.number(5);
+    file.peers = nlohmann::json::parse(row.text(2)).get<std::vector<std::string>>();
+    file.quotaBytes = asSize(row.number(3));
+    file.acceptedAt = row.number(4);
     return file;
 }
 
@@ -145,16 +147,27 @@ std::vector<SeedFile> SeederStore::files(const std::string& fingerprint) const
     return files;
 }
 
-void SeederStore::putFile(const SeedFile& file)
+Bytes SeederStore::torrentFile(const std::string& fingerprint, const std::string& infoHash) const
+{
+    Statement query(database_, "SELECT torrent FROM seeder_files WHERE fingerprint = ? AND infohash = ?");
+    query.bind(1, fingerprint);
+    query.bind(2, infoHash);
+    if (!query.step()) {
+        throw std::runtime_error("seeder store: no such file");
+    }
+    return query.blob(0);
+}
+
+void SeederStore::putFile(const SeedFile& file, const Bytes& torrentFile)
 {
     Statement upsert(database_,
-        std::string("INSERT OR REPLACE INTO seeder_files (") + kFileColumns + ") VALUES (?, ?, ?, ?, ?, ?)");
+        std::string("INSERT OR REPLACE INTO seeder_files (") + kFileColumns + ", torrent) VALUES (?, ?, ?, ?, ?, ?)");
     upsert.bind(1, file.fingerprint);
     upsert.bind(2, file.infoHash);
-    upsert.bind(3, file.torrentFile);
-    upsert.bind(4, nlohmann::json(file.peers).dump());
-    upsert.bind(5, asNumber(file.size));
-    upsert.bind(6, file.acceptedAt);
+    upsert.bind(3, nlohmann::json(file.peers).dump());
+    upsert.bind(4, asNumber(file.quotaBytes));
+    upsert.bind(5, file.acceptedAt);
+    upsert.bind(6, torrentFile);
     (void)upsert.step();
 }
 
