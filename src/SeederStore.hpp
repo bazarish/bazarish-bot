@@ -66,6 +66,9 @@ public:
     void putFile(const SeedFile& file, const Bytes& torrentFile);
     void wantFile(const std::string& fingerprint, const std::string& infoHash, std::int64_t wantedAt);
     void removeFile(const std::string& fingerprint, const std::string& infoHash);
+    // The pieces of a file being fetched, as a BitTorrent bitfield; empty when none are kept.
+    Bytes resume(const std::string& fingerprint, const std::string& infoHash) const;
+    void putResume(const std::string& fingerprint, const std::string& infoHash, const Bytes& have);
     std::uint64_t used(const std::string& fingerprint) const;
 
 private:

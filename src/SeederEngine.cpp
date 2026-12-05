@@ -354,7 +354,8 @@ SeederEngine::Plan SeederEngine::planLocked(const std::int64_t nowMs)
                 const bool added = !reopened && hosted->second.added.contains(file.infoHash)
                     && !dropping.contains({user.fingerprint, file.infoHash});
                 if (!added) {
-                    served.toAdd[file.infoHash] = {store_.torrentFile(user.fingerprint, file.infoHash), file.peers};
+                    served.toAdd[file.infoHash] = {store_.torrentFile(user.fingerprint, file.infoHash), file.peers,
+                        store_.resume(user.fingerprint, file.infoHash)};
                 }
             }
             plan.served.push_back(std::move(served));
@@ -409,17 +410,18 @@ std::optional<SeederEngine::Polled> SeederEngine::serve(const Served& served)
             sweepStrays(fingerprint, served.held);
             hosted = hosts_
                          .emplace(fingerprint,
-                             Hosted{link_.openHost(served.keys, userDir(fingerprint) / "state"), {}, {}})
+                             Hosted{link_.openHost(served.keys), {}, {}})
                          .first;
         }
         Polled polled{fingerprint, {}, {}, {}};
         for (const auto& [infoHash, wanted] : served.toAdd) {
             try {
                 i2p::TorrentAdd add;
-                add.torrentFile = wanted.first;
+                add.torrentFile = wanted.torrentFile;
                 add.infoHash = i2p::torrentHashFromText(infoHash);
                 add.dataDir = dataDir(fingerprint) / infoHash;
-                add.peers = wanted.second;
+                add.peers = wanted.peers;
+                add.have = wanted.have;
                 fs::create_directories(add.dataDir);
                 hosted->second.host->add(add);
                 hosted->second.added.insert(infoHash);
@@ -462,6 +464,11 @@ void SeederEngine::applyLocked(const Polled& polled, const std::int64_t nowMs, A
         }
         if (polled.uploading.contains(file.infoHash)) {
             store_.wantFile(fingerprint, file.infoHash, nowMs);
+        }
+        if (const auto polledState = polled.states.find(file.infoHash); polledState != polled.states.end()
+            && polledState->second.left > 0 && !polledState->second.have.empty()
+            && polledState->second.have != store_.resume(fingerprint, file.infoHash)) {
+            store_.putResume(fingerprint, file.infoHash, polledState->second.have);
         }
         const client::SeedFileState now = fileState(file.infoHash, polled.states);
         const FileKey key{fingerprint, file.infoHash};

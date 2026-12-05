@@ -31,8 +31,7 @@ struct SeederLink {
     std::function<void(const std::string& peer)> accept;
     std::function<void(const std::string& peer, const client::SeederState& state)> tell;
     std::function<void(const std::string& peer, const std::string& infoHash)> askToSeed;
-    std::function<std::shared_ptr<bazarish::i2p::TorrentHost>(const Bytes& keys, const std::filesystem::path& stateDir)>
-        openHost;
+    std::function<std::shared_ptr<bazarish::i2p::TorrentHost>(const Bytes& keys)> openHost;
     std::function<void(const std::string& peer)> forget;
 };
 
@@ -78,11 +77,16 @@ private:
         std::set<std::string> added;
         std::map<std::string, std::uint64_t> uploaded;
     };
+    struct Wanted {
+        Bytes torrentFile;
+        std::vector<std::string> peers;
+        Bytes have;
+    };
     struct Served {
         std::string fingerprint;
         Bytes keys;
         std::vector<std::string> held;
-        std::map<std::string, std::pair<Bytes, std::vector<std::string>>> toAdd;
+        std::map<std::string, Wanted> toAdd;
     };
     struct Polled {
         std::string fingerprint;

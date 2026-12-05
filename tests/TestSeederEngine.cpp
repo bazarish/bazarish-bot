@@ -12,6 +12,7 @@
 
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -41,6 +42,8 @@ constexpr std::int64_t kTimerSeconds = 60;
 constexpr std::int64_t kSecondMs = 1000;
 constexpr int kHalfPercent = 50;
 constexpr int kTwoPeers = 2;
+// A bitfield byte: the first and third pieces in.
+constexpr unsigned char kHeldPieces = 0xA0;
 constexpr const char* kPeer = "dlkbeyqjykssca6o7qlbwgq4fr2hry7kw2ursn2sh3lt3acox6gqaaaa.b32.i2p";
 
 class Gate {
@@ -102,6 +105,7 @@ public:
         state.phase = i2p::TorrentPhase::eDownloading;
         states_[infoHash] = state;
         dataDirs[infoHash] = torrent.dataDir;
+        haves[infoHash] = torrent.have;
     }
     void connect(const i2p::TorrentHash& infoHash, const std::vector<std::string>&) override
     {
@@ -109,6 +113,7 @@ public:
     }
     void findPeers(const i2p::TorrentHash&, const i2p::DhtNode&) override {}
     std::optional<i2p::DhtNode> dhtNode() const override { return std::nullopt; }
+    Bytes dhtState() const override { return {}; }
     void addDhtPeer(const i2p::TorrentHash&, const std::string&) override {}
     std::vector<i2p::TorrentState> states() const override
     {
@@ -133,6 +138,7 @@ public:
     std::map<std::string, int> dials;
     std::vector<std::string> removed;
     std::map<std::string, fs::path> dataDirs;
+    std::map<std::string, Bytes> haves;
     std::set<std::string> refused;
     bool stopped = false;
 
@@ -172,7 +178,7 @@ SeederLink linkFor(Fake& fake)
         fake.told.emplace_back(peer, state);
     };
     link.askToSeed = [&fake](const std::string&, const std::string& infoHash) { fake.asked.push_back(infoHash); };
-    link.openHost = [&fake](const Bytes&, const fs::path&) {
+    link.openHost = [&fake](const Bytes&) {
         if (fake.failedOpens > 0) {
             --fake.failedOpens;
             throw std::runtime_error("no router yet");
@@ -444,6 +450,31 @@ void checkPaths(const fs::path& dir)
     CHECK(!fs::exists(data / other.infoHash));
 }
 
+void checkResume(const fs::path& dir)
+{
+    const std::int64_t now = 1000;
+    const std::string cid = Identity::generate().fingerprint();
+    const Torrent file = torrentOf(dir, "coming.bin", 'r');
+    const Bytes held{kHeldPieces};
+    {
+        Fake fake;
+        SeederEngine engine(dir / "resume.db", linkFor(fake), [&now]() { return now; });
+        engine.setConfig(SeederConfig{true, kQuota});
+        engine.onIncoming(seedOf(cid, file));
+        engine.tick();
+        FakeHost& host = *fake.hosts.at(0);
+        CHECK(host.haves.at(file.infoHash).empty());
+        host.state(file.infoHash).have = held;
+        host.state(file.infoHash).left = kFileBytes / 2;
+        engine.tick();
+    }
+    Fake fake;
+    SeederEngine engine(dir / "resume.db", linkFor(fake), [&now]() { return now; });
+    engine.tick();
+    CHECK(fake.hosts.at(0)->haves.at(file.infoHash) == held);
+    std::printf("TestSeederEngine: a fetch goes on after a restart from the pieces its database names\n");
+}
+
 void checkFailures(const fs::path& dir)
 {
     std::int64_t now = 1000;
@@ -592,6 +623,7 @@ try {
     const fs::path& dir = scratch.path();
     checkLifecycle(dir);
     checkPaths(dir);
+    checkResume(dir);
     checkFailures(dir);
     checkUnlockedHost(dir);
     checkLimits(dir);

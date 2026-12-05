@@ -76,6 +76,8 @@ SeederStore::SeederStore(const std::filesystem::path& file)
                   " infohash TEXT NOT NULL, torrent BLOB NOT NULL, peers TEXT NOT NULL,"
                   " size INTEGER NOT NULL, acceptedAt INTEGER NOT NULL, wantedAt INTEGER NOT NULL,"
                   " PRIMARY KEY (fingerprint, infohash))");
+    database_.run("CREATE TABLE IF NOT EXISTS seeder_resume (fingerprint TEXT NOT NULL,"
+                  " infohash TEXT NOT NULL, have BLOB NOT NULL, PRIMARY KEY (fingerprint, infohash))");
 
     Statement seed(database_,
         "INSERT OR IGNORE INTO seeder_config (row, autoAccept, defaultQuota, defaultFileLimit) VALUES (?, ?, ?, ?)");
@@ -144,7 +146,7 @@ void SeederStore::putUser(const SeederUser& user)
 
 void SeederStore::removeUser(const std::string& fingerprint)
 {
-    for (const char* const table : {"seeder_files", "seeder_users"}) {
+    for (const char* const table : {"seeder_resume", "seeder_files", "seeder_users"}) {
         Statement remove(database_, std::string("DELETE FROM ") + table + " WHERE fingerprint = ?");
         remove.bind(1, fingerprint);
         (void)remove.step();
@@ -201,10 +203,29 @@ void SeederStore::wantFile(const std::string& fingerprint, const std::string& in
 
 void SeederStore::removeFile(const std::string& fingerprint, const std::string& infoHash)
 {
-    Statement remove(database_, "DELETE FROM seeder_files WHERE fingerprint = ? AND infohash = ?");
-    remove.bind(1, fingerprint);
-    remove.bind(2, infoHash);
-    (void)remove.step();
+    for (const char* const table : {"seeder_resume", "seeder_files"}) {
+        Statement remove(database_, std::string("DELETE FROM ") + table + " WHERE fingerprint = ? AND infohash = ?");
+        remove.bind(1, fingerprint);
+        remove.bind(2, infoHash);
+        (void)remove.step();
+    }
+}
+
+Bytes SeederStore::resume(const std::string& fingerprint, const std::string& infoHash) const
+{
+    Statement query(database_, "SELECT have FROM seeder_resume WHERE fingerprint = ? AND infohash = ?");
+    query.bind(1, fingerprint);
+    query.bind(2, infoHash);
+    return query.step() ? query.blob(0) : Bytes();
+}
+
+void SeederStore::putResume(const std::string& fingerprint, const std::string& infoHash, const Bytes& have)
+{
+    Statement upsert(database_, "INSERT OR REPLACE INTO seeder_resume (fingerprint, infohash, have) VALUES (?, ?, ?)");
+    upsert.bind(1, fingerprint);
+    upsert.bind(2, infoHash);
+    upsert.bind(3, have);
+    (void)upsert.step();
 }
 
 std::uint64_t SeederStore::used(const std::string& fingerprint) const

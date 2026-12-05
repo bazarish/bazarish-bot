@@ -444,9 +444,9 @@ SeederLink Account::seederLink()
         const std::lock_guard<std::mutex> lock(sessionMutex_);
         openSession().askToSeed(peer, infoHash);
     };
-    link.openHost = [this](const Bytes& keys, const std::filesystem::path& stateDir) {
+    link.openHost = [this](const Bytes& keys) {
         const std::lock_guard<std::mutex> lock(sessionMutex_);
-        return openSession().openSeedHost(keys, stateDir);
+        return openSession().openSeedHost(keys);
     };
     link.forget = [this](const std::string& peer) {
         const std::lock_guard<std::mutex> lock(sessionMutex_);
