@@ -184,6 +184,7 @@ SeederUser SeederEngine::userLocked(const std::string& fingerprint)
     user.fingerprint = fingerprint;
     user.service = config.autoAccept ? client::SeederService::eActive : client::SeederService::ePending;
     user.quota = config.defaultQuota;
+    user.fileLimit = config.defaultFileLimit;
     user.keys = i2p::Keys::generate().blob();
     user.since = clock_();
     store_.putUser(user);
@@ -203,32 +204,38 @@ void SeederEngine::seedLocked(const SeederUser& user, const client::IncomingMess
     }
     const std::vector<SeedFile> held = store_.files(user.fingerprint);
     if (std::any_of(held.begin(), held.end(), [&](const SeedFile& file) { return file.infoHash == infoHash; })) {
+        store_.wantFile(user.fingerprint, infoHash, clock_());
         const auto known = live_.find({user.fingerprint, infoHash});
         noteLocked(user.fingerprint,
             known != live_.end() ? known->second : client::SeedFileState{infoHash, client::SeedPhase::eConnecting, 0, 0});
         return;
     }
-    if (meta.length > user.quota || request.torrentFile.size() > user.quota - meta.length) {
+    if (user.fileLimit == 0 || meta.length > user.quota || request.torrentFile.size() > user.quota - meta.length) {
         newsLocked(user.fingerprint, {infoHash, client::SeedPhase::eTooLarge, 0, 0});
         return;
     }
     const std::uint64_t charged = meta.length + request.torrentFile.size();
-    fitLocked(user, charged);
-    store_.putFile(SeedFile{user.fingerprint, infoHash, request.peers, charged, clock_()}, request.torrentFile);
+    fitLocked(user, charged, 1);
+    const std::int64_t nowMs = clock_();
+    store_.putFile(SeedFile{user.fingerprint, infoHash, request.peers, charged, nowMs, nowMs}, request.torrentFile);
     headerNews_.insert(user.fingerprint);
     noteLocked(user.fingerprint, {infoHash, client::SeedPhase::eConnecting, 0, 0});
     dueLocked();
 }
 
-void SeederEngine::fitLocked(const SeederUser& user, const std::uint64_t incoming)
+void SeederEngine::fitLocked(
+    const SeederUser& user, const std::uint64_t incomingBytes, const std::uint64_t incomingFiles)
 {
+    const std::vector<SeedFile> held = store_.files(user.fingerprint);
     std::uint64_t used = store_.used(user.fingerprint);
-    for (const SeedFile& oldest : store_.files(user.fingerprint)) {
-        if (used + incoming <= user.quota) {
+    std::uint64_t count = held.size();
+    for (const SeedFile& leastWanted : held) {
+        if (used + incomingBytes <= user.quota && count + incomingFiles <= user.fileLimit) {
             break;
         }
-        dropFileLocked(oldest, client::SeedPhase::eEvicted);
-        used -= oldest.quotaBytes;
+        dropFileLocked(leastWanted, client::SeedPhase::eEvicted);
+        used -= leastWanted.quotaBytes;
+        --count;
     }
 }
 
@@ -373,6 +380,7 @@ void SeederEngine::dropData(const FileKey& file)
     const auto hosted = hosts_.find(file.first);
     if (hosted != hosts_.end() && hosted->second.added.contains(file.second)) {
         hosted->second.added.erase(file.second);
+        hosted->second.uploaded.erase(file.second);
         hosted->second.host->remove(i2p::torrentHashFromText(file.second), true);
         return;
     }
@@ -399,10 +407,12 @@ std::optional<SeederEngine::Polled> SeederEngine::serve(const Served& served)
         auto hosted = hosts_.find(fingerprint);
         if (hosted == hosts_.end()) {
             sweepStrays(fingerprint, served.held);
-            hosted = hosts_.emplace(fingerprint, Hosted{link_.openHost(served.keys, userDir(fingerprint) / "state"), {}})
+            hosted = hosts_
+                         .emplace(fingerprint,
+                             Hosted{link_.openHost(served.keys, userDir(fingerprint) / "state"), {}, {}})
                          .first;
         }
-        Polled polled{fingerprint, {}, {}};
+        Polled polled{fingerprint, {}, {}, {}};
         for (const auto& [infoHash, wanted] : served.toAdd) {
             try {
                 i2p::TorrentAdd add;
@@ -419,7 +429,13 @@ std::optional<SeederEngine::Polled> SeederEngine::serve(const Served& served)
             }
         }
         for (i2p::TorrentState& state : hosted->second.host->states()) {
-            polled.states[i2p::torrentHashText(state.infoHash)] = std::move(state);
+            const std::string infoHash = i2p::torrentHashText(state.infoHash);
+            std::uint64_t& uploaded = hosted->second.uploaded[infoHash];
+            if (state.uploaded > uploaded) {
+                polled.uploading.insert(infoHash);
+            }
+            uploaded = state.uploaded;
+            polled.states[infoHash] = std::move(state);
         }
         return polled;
     } catch (const std::exception& error) {
@@ -443,6 +459,9 @@ void SeederEngine::applyLocked(const Polled& polled, const std::int64_t nowMs, A
     for (const SeedFile& file : store_.files(fingerprint)) {
         if (!hosted->second.added.contains(file.infoHash)) {
             continue;
+        }
+        if (polled.uploading.contains(file.infoHash)) {
+            store_.wantFile(fingerprint, file.infoHash, nowMs);
         }
         const client::SeedFileState now = fileState(file.infoHash, polled.states);
         const FileKey key{fingerprint, file.infoHash};
@@ -581,6 +600,16 @@ void SeederEngine::setService(const std::string& fingerprint, const client::Seed
 
 void SeederEngine::setQuota(const std::string& fingerprint, const std::uint64_t quota)
 {
+    limitUser(fingerprint, [quota](SeederUser& user) { user.quota = quota; });
+}
+
+void SeederEngine::setFileLimit(const std::string& fingerprint, const std::uint64_t fileLimit)
+{
+    limitUser(fingerprint, [fileLimit](SeederUser& user) { user.fileLimit = fileLimit; });
+}
+
+void SeederEngine::limitUser(const std::string& fingerprint, const std::function<void(SeederUser&)>& change)
+{
     Actions actions;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -588,9 +617,9 @@ void SeederEngine::setQuota(const std::string& fingerprint, const std::uint64_t 
         if (!user.has_value()) {
             throw std::invalid_argument("no such account at this seeder");
         }
-        user->quota = quota;
+        change(*user);
         store_.putUser(*user);
-        fitLocked(*user, 0);
+        fitLocked(*user, 0, 0);
         headerNews_.insert(fingerprint);
         flushLocked(fingerprint, actions);
     }

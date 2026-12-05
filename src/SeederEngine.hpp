@@ -64,6 +64,7 @@ public:
     std::vector<SeederUserView> users() const;
     void setService(const std::string& fingerprint, client::SeederService service);
     void setQuota(const std::string& fingerprint, std::uint64_t quota);
+    void setFileLimit(const std::string& fingerprint, std::uint64_t fileLimit);
     void removeUser(const std::string& fingerprint);
 
     void tick();
@@ -75,6 +76,7 @@ private:
     struct Hosted {
         std::shared_ptr<bazarish::i2p::TorrentHost> host;
         std::set<std::string> added;
+        std::map<std::string, std::uint64_t> uploaded;
     };
     struct Served {
         std::string fingerprint;
@@ -86,6 +88,7 @@ private:
         std::string fingerprint;
         std::map<std::string, bazarish::i2p::TorrentState> states;
         std::set<std::string> added;
+        std::set<std::string> uploading;
     };
     struct Plan {
         std::set<std::string> closing;
@@ -98,7 +101,8 @@ private:
     void seedLocked(const SeederUser& user, const client::IncomingMessage& message);
     void stopLocked(const std::string& fingerprint, const std::string& infoHash, bool all);
     void dropFileLocked(const SeedFile& file, std::optional<client::SeedPhase> told);
-    void fitLocked(const SeederUser& user, std::uint64_t incoming);
+    void fitLocked(const SeederUser& user, std::uint64_t incomingBytes, std::uint64_t incomingFiles);
+    void limitUser(const std::string& fingerprint, const std::function<void(SeederUser&)>& change);
     void expireLocked(const SeederUser& user, std::int64_t nowMs);
     Plan planLocked(std::int64_t nowMs);
     std::optional<Polled> serve(const Served& served);

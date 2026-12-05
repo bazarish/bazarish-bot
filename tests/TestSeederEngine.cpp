@@ -34,6 +34,9 @@ namespace {
 
 constexpr std::uint64_t kFileBytes = 1000;
 constexpr std::uint64_t kQuota = 2500;
+constexpr std::uint64_t kRoomyQuota = 100 * kFileBytes;
+constexpr std::uint64_t kThreeFiles = 3;
+constexpr std::uint64_t kManyFiles = 100;
 constexpr std::int64_t kTimerSeconds = 60;
 constexpr std::int64_t kSecondMs = 1000;
 constexpr int kHalfPercent = 50;
@@ -231,14 +234,19 @@ std::optional<client::SeedFileState> fileIn(const client::SeederState& state, co
     return std::nullopt;
 }
 
-std::size_t filesOf(const SeederEngine& engine, const std::string& fingerprint)
+SeederUserView viewOf(const SeederEngine& engine, const std::string& fingerprint)
 {
     for (const SeederUserView& view : engine.users()) {
         if (view.user.fingerprint == fingerprint) {
-            return view.files;
+            return view;
         }
     }
     throw std::runtime_error("no such user");
+}
+
+std::size_t filesOf(const SeederEngine& engine, const std::string& fingerprint)
+{
+    return viewOf(engine, fingerprint).files;
 }
 
 void checkLifecycle(const fs::path& dir)
@@ -492,6 +500,90 @@ void checkUnlockedHost(const fs::path& dir)
     pump.join();
 }
 
+void checkLimits(const fs::path& dir)
+{
+    std::int64_t now = 1000;
+    Fake fake;
+    const std::string gus = Identity::generate().fingerprint();
+    const Torrent a = torrentOf(dir, "a.bin", '1');
+    const Torrent b = torrentOf(dir, "b.bin", '2');
+    const Torrent c = torrentOf(dir, "c.bin", '3');
+    const Torrent d = torrentOf(dir, "d.bin", '4');
+    const Torrent e = torrentOf(dir, "e.bin", '5');
+    const Torrent f = torrentOf(dir, "f.bin", '6');
+    const auto later = [&now]() { now += kSecondMs; };
+
+    SeederEngine engine(dir / "limits.db", linkFor(fake), [&now]() { return now; });
+    engine.setConfig(SeederConfig{true, kRoomyQuota, kThreeFiles});
+    CHECK(engine.config().defaultFileLimit == kThreeFiles);
+    engine.onIncoming(seedOf(gus, a));
+    CHECK(viewOf(engine, gus).user.fileLimit == kThreeFiles);
+    later();
+    engine.onIncoming(seedOf(gus, b));
+    later();
+    engine.onIncoming(seedOf(gus, c));
+    engine.tick();
+    FakeHost& host = *fake.hosts.at(0);
+    CHECK(host.holds(a.infoHash) && host.holds(b.infoHash) && host.holds(c.infoHash));
+
+    later();
+    host.state(a.infoHash).uploaded = kFileBytes;
+    engine.tick();
+    later();
+    engine.onIncoming(seedOf(gus, d));
+    engine.tick();
+    CHECK(filesOf(engine, gus) == kThreeFiles);
+    CHECK(!host.holds(b.infoHash));
+    CHECK(host.holds(a.infoHash) && host.holds(c.infoHash) && host.holds(d.infoHash));
+
+    later();
+    engine.onIncoming(seedOf(gus, c));
+    later();
+    engine.onIncoming(seedOf(gus, e));
+    engine.tick();
+    CHECK(filesOf(engine, gus) == kThreeFiles);
+    CHECK(!host.holds(a.infoHash));
+    CHECK(host.holds(c.infoHash) && host.holds(d.infoHash) && host.holds(e.infoHash));
+
+    engine.setFileLimit(gus, kManyFiles);
+    engine.setQuota(gus, viewOf(engine, gus).used);
+    later();
+    host.state(c.infoHash).uploaded = kFileBytes;
+    engine.tick();
+    later();
+    engine.onIncoming(seedOf(gus, f));
+    engine.tick();
+    CHECK(filesOf(engine, gus) == kThreeFiles);
+    CHECK(!host.holds(d.infoHash));
+    CHECK(host.holds(c.infoHash) && host.holds(e.infoHash) && host.holds(f.infoHash));
+
+    later();
+    engine.onIncoming(seedOf(gus, e));
+    engine.setFileLimit(gus, 1);
+    engine.tick();
+    CHECK(filesOf(engine, gus) == 1);
+    CHECK(host.holds(e.infoHash));
+    CHECK(!host.holds(c.infoHash) && !host.holds(f.infoHash));
+
+    CHECK_THROWS(engine.setFileLimit(gus, kMaxSeederFileLimit + 1));
+    CHECK_THROWS(engine.setConfig(SeederConfig{true, kRoomyQuota, kMaxSeederFileLimit + 1}));
+    CHECK(viewOf(engine, gus).user.fileLimit == 1);
+    CHECK(engine.config().defaultFileLimit == kThreeFiles);
+
+    fake.take(gus);
+    engine.setFileLimit(gus, 0);
+    CHECK(filesOf(engine, gus) == 0);
+    engine.onIncoming(from(gus, client::kTypeSeederAck));
+    std::vector<client::SeederState> states = fake.take(gus);
+    CHECK(states.size() == 1);
+    CHECK(fileIn(states[0], e.infoHash)->phase == client::SeedPhase::eEvicted);
+    engine.onIncoming(seedOf(gus, a));
+    states = fake.take(gus);
+    CHECK(states.size() == 1);
+    CHECK(fileIn(states[0], a.infoHash)->phase == client::SeedPhase::eTooLarge);
+    CHECK(filesOf(engine, gus) == 0);
+}
+
 }  // namespace
 
 int main()
@@ -502,6 +594,7 @@ try {
     checkPaths(dir);
     checkFailures(dir);
     checkUnlockedHost(dir);
+    checkLimits(dir);
     return 0;
 } catch (...) {
     return testutil::failed();

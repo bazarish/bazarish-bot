@@ -293,9 +293,19 @@ std::uint64_t quotaOf(const nlohmann::json& value)
     return value.get<std::uint64_t>();
 }
 
+std::uint64_t fileLimitOf(const nlohmann::json& value)
+{
+    if (!value.is_number_unsigned() || value.get<std::uint64_t>() > kMaxSeederFileLimit) {
+        throw std::invalid_argument(
+            "a file limit is a whole number of files, at most " + std::to_string(kMaxSeederFileLimit));
+    }
+    return value.get<std::uint64_t>();
+}
+
 nlohmann::json seederConfigJson(const SeederConfig& config)
 {
-    return {{"autoAccept", config.autoAccept}, {"defaultQuota", config.defaultQuota}};
+    return {{"autoAccept", config.autoAccept}, {"defaultQuota", config.defaultQuota},
+        {"defaultFileLimit", config.defaultFileLimit}};
 }
 
 nlohmann::json seederUsersJson(const std::vector<SeederUserView>& users)
@@ -304,7 +314,7 @@ nlohmann::json seederUsersJson(const std::vector<SeederUserView>& users)
     for (const SeederUserView& view : users) {
         rows.push_back({{"fingerprint", view.user.fingerprint},
             {"service", client::seederServiceName(view.user.service)}, {"quota", view.user.quota},
-            {"used", view.used}, {"files", view.files}, {"seeding", view.seeding},
+            {"fileLimit", view.user.fileLimit}, {"used", view.used}, {"files", view.files}, {"seeding", view.seeding},
             {"timerSeconds", view.user.timerSeconds}, {"host", view.host}, {"since", view.user.since}});
     }
     return rows;
@@ -649,6 +659,9 @@ std::vector<SharedRoute> sharedRoutes()
                 if (body.contains("defaultQuota")) {
                     config.defaultQuota = quotaOf(body.at("defaultQuota"));
                 }
+                if (body.contains("defaultFileLimit")) {
+                    config.defaultFileLimit = fileLimitOf(body.at("defaultFileLimit"));
+                }
                 seeder->setConfig(config);
                 return http::jsonResponse(seederConfigJson(seeder->config()));
             }},
@@ -657,12 +670,21 @@ std::vector<SharedRoute> sharedRoutes()
                 const nlohmann::json body = bazarish::parseJson(call.body);
                 const std::string fingerprint = body.value("fingerprint", std::string());
                 const std::shared_ptr<SeederEngine> seeder = account.seeder();
-                if (body.contains("service")) {
-                    seeder->setService(
-                        fingerprint, client::seederServiceFromName(body.at("service").get<std::string>()));
+                const std::optional<client::SeederService> service = body.contains("service")
+                    ? std::optional(client::seederServiceFromName(body.at("service").get<std::string>()))
+                    : std::nullopt;
+                const std::optional<std::uint64_t> quota
+                    = body.contains("quota") ? std::optional(quotaOf(body.at("quota"))) : std::nullopt;
+                const std::optional<std::uint64_t> fileLimit
+                    = body.contains("fileLimit") ? std::optional(fileLimitOf(body.at("fileLimit"))) : std::nullopt;
+                if (service.has_value()) {
+                    seeder->setService(fingerprint, *service);
                 }
-                if (body.contains("quota")) {
-                    seeder->setQuota(fingerprint, quotaOf(body.at("quota")));
+                if (quota.has_value()) {
+                    seeder->setQuota(fingerprint, *quota);
+                }
+                if (fileLimit.has_value()) {
+                    seeder->setFileLimit(fingerprint, *fileLimit);
                 }
                 return http::jsonResponse(seederUsersJson(seeder->users()));
             }},

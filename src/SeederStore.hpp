@@ -20,16 +20,20 @@ inline constexpr std::uint64_t kBytesPerGigabyte = 1024ULL * 1024 * 1024;
 inline constexpr std::uint64_t kDefaultSeederQuotaGigabytes = 10;
 inline constexpr std::uint64_t kDefaultSeederQuota = kDefaultSeederQuotaGigabytes * kBytesPerGigabyte;
 inline constexpr std::uint64_t kMaxSeederQuota = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+inline constexpr std::uint64_t kDefaultSeederFileLimit = 1000;
+inline constexpr std::uint64_t kMaxSeederFileLimit = 100000;
 
 struct SeederConfig {
     bool autoAccept = false;
     std::uint64_t defaultQuota = kDefaultSeederQuota;
+    std::uint64_t defaultFileLimit = kDefaultSeederFileLimit;
 };
 
 struct SeederUser {
     std::string fingerprint;
     client::SeederService service = client::SeederService::ePending;
     std::uint64_t quota = 0;
+    std::uint64_t fileLimit = 0;
     std::int64_t timerSeconds = 0;
     Bytes keys;
     std::int64_t since = 0;
@@ -41,6 +45,7 @@ struct SeedFile {
     std::vector<std::string> peers;
     std::uint64_t quotaBytes = 0;
     std::int64_t acceptedAt = 0;
+    std::int64_t wantedAt = 0;
 };
 
 class SeederStore {
@@ -55,10 +60,11 @@ public:
     void putUser(const SeederUser& user);
     void removeUser(const std::string& fingerprint);
 
-    // Oldest first.
+    // Least wanted first.
     std::vector<SeedFile> files(const std::string& fingerprint) const;
     Bytes torrentFile(const std::string& fingerprint, const std::string& infoHash) const;
     void putFile(const SeedFile& file, const Bytes& torrentFile);
+    void wantFile(const std::string& fingerprint, const std::string& infoHash, std::int64_t wantedAt);
     void removeFile(const std::string& fingerprint, const std::string& infoHash);
     std::uint64_t used(const std::string& fingerprint) const;
 

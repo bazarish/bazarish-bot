@@ -406,15 +406,17 @@ also opens:
 | Route | What it does | Answer |
 |---|---|---|
 | `GET /v1/seeder` | the settings and every user | `{"config": {...}, "users": [...]}` |
-| `POST /v1/seeder` | `{"autoAccept": true, "defaultQuota": <bytes>}`, any of them | the settings |
-| `POST /v1/seeder/users` | `{"fingerprint": "...", "service": "active"}` serves a user, `"suspended"` stops serving, `"pending"` puts the user back to wait; `{"fingerprint": "...", "quota": <bytes>}` sets the quota, deleting the user's oldest files that no longer fit | every user |
+| `POST /v1/seeder` | `{"autoAccept": true, "defaultQuota": <bytes>, "defaultFileLimit": <files>}`, any of them | the settings |
+| `POST /v1/seeder/users` | `{"fingerprint": "...", "service": "active"}` serves a user, `"suspended"` stops serving, `"pending"` puts the user back to wait; `{"fingerprint": "...", "quota": <bytes>}` sets the quota and `"fileLimit": <files>` the most files the user may hold, deleting the user's least wanted files that no longer fit | every user |
 | `DELETE /v1/seeder/users/{fingerprint}` | removes the user, every file of theirs and the contact | `{"removed": "..."}` |
 
-A user row is `{"fingerprint", "service", "quota", "used", "files", "seeding",
-"timerSeconds", "host", "since"}`: `seeding` counts the files whole and seeded,
+A user row is `{"fingerprint", "service", "quota", "fileLimit", "used", "files",
+"seeding", "timerSeconds", "host", "since"}`: `seeding` counts the files whole and seeded,
 `timerSeconds` is the auto-delete timer the user set in the chat, and `host` the
 b32 the user's files are seeded from. A new user waits as `pending`, or is served
-at once with `autoAccept`, and gets `defaultQuota`.
+at once with `autoAccept`, and gets `defaultQuota` and `defaultFileLimit`. A quota is
+at most 2^63-1 bytes and a file limit at most 100000 files; a body with a value out
+of range, or not a whole number, changes nothing.
 
 ```bash
 curl -s -X POST http://127.0.0.1:8450/v1/seeder/users \

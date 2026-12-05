@@ -2070,6 +2070,11 @@ async function viewSeeder() {
     quota.min = "0";
     quota.step = String(1 / kQuotaStepsPerGigabyte);
     quota.value = String(gigabytes(state.config.defaultQuota));
+    const fileLimit = node("input", "field field-narrow");
+    fileLimit.type = "number";
+    fileLimit.min = "0";
+    fileLimit.step = "1";
+    fileLimit.value = String(state.config.defaultFileLimit);
     const said = node("p", "hint");
     const save = node("button", "btn", t("Save"));
     save.onclick = async () => {
@@ -2077,7 +2082,8 @@ async function viewSeeder() {
         said.textContent = "";
         try {
             await call("POST", base() + "/seeder", {autoAccept: autoAccept.checked,
-                defaultQuota: Math.round(Number(quota.value) * kBytesPerGigabyte)});
+                defaultQuota: Math.round(Number(quota.value) * kBytesPerGigabyte),
+                defaultFileLimit: fileLimit.valueAsNumber});
             said.textContent = t("Saved");
         } catch (error) {
             showError(said, error);
@@ -2086,7 +2092,8 @@ async function viewSeeder() {
     };
     const footer = node("p", "form-footer");
     footer.append(save);
-    box.append(autoLine, node("label", "field-label", t("Quota for a new user, GB")), quota, footer, said);
+    box.append(autoLine, node("label", "field-label", t("Quota for a new user, GB")), quota,
+        node("label", "field-label", t("File limit for a new user")), fileLimit, footer, said);
     view.append(box);
 
     view.append(node("p", "field-label", t("Users")));
@@ -2114,8 +2121,8 @@ async function viewSeeder() {
             const fingerprint = node("span", "row-dest", shortFingerprint(user.fingerprint));
             fingerprint.dataset.copy = user.fingerprint;
             keys.append(fingerprint);
-            keys.append(node("span", "row-intro", t("%1 of %2, files: %3",
-                bytesText(user.used), bytesText(user.quota), user.files)));
+            keys.append(node("span", "row-intro", t("%1 of %2, files: %3 of %4",
+                bytesText(user.used), bytesText(user.quota), user.files, user.fileLimit)));
             const tags = node("span", "row-tags");
             tags.append(node("span", "tag" + (user.service === "active" ? " is-key" : ""),
                 t(kSeederServices[user.service] || user.service)));
@@ -2129,6 +2136,15 @@ async function viewSeeder() {
             setQuota.type = "button";
             setQuota.onclick = () => act(setQuota, {fingerprint: user.fingerprint,
                 quota: Math.round(Number(own.value) * kBytesPerGigabyte)});
+            const ownFiles = node("input", "field field-narrow");
+            ownFiles.type = "number";
+            ownFiles.min = "0";
+            ownFiles.step = "1";
+            ownFiles.value = String(user.fileLimit);
+            const setFileLimit = node("button", "btn btn-quiet btn-small", t("Set file limit"));
+            setFileLimit.type = "button";
+            setFileLimit.onclick = () => act(setFileLimit, {fingerprint: user.fingerprint,
+                fileLimit: ownFiles.valueAsNumber});
             const serve = node("button", "btn btn-small",
                 t(user.service === "active" ? "Suspend" : "Serve"));
             serve.type = "button";
@@ -2145,7 +2161,7 @@ async function viewSeeder() {
                 }
                 await refresh();
             };
-            actions.append(own, setQuota, serve, remove);
+            actions.append(own, setQuota, ownFiles, setFileLimit, serve, remove);
             row.append(keys, tags, actions);
             rows.append(row);
         }
