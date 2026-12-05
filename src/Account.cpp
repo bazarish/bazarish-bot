@@ -139,6 +139,9 @@ void Account::open()
 void Account::bringUp()
 {
     ServerSide& mailbox = serverSide_();
+    if (settings_.kind(id_) == Settings::AccountKind::eSeeder && !mailbox.runsTorrents()) {
+        throw std::runtime_error("a seeder runs only on an I2P router that runs torrents, and SAM runs none");
+    }
 
     log::info("account {}: opening", id_);
     if (client::Session::storedKind(accountFile_, std::string{})
@@ -216,6 +219,7 @@ void Account::bringUp()
         signer_ = signer;
     }
     std::shared_ptr<GroupEngine> started;
+    std::shared_ptr<SeederEngine> seeding;
     {
         const std::lock_guard<std::mutex> lock(sessionMutex_);
         mailbox_ = std::ref(mailbox);
@@ -225,6 +229,7 @@ void Account::bringUp()
         group_ = std::move(group);
         seeder_ = std::move(seeder);
         started = group_;
+        seeding = seeder_;
         for (const client::UnsentRow& row : transcript_->unfinished()) {
             if (!session_->watchDelivery(row.peer, row.e2eId, statusWatch(row.peer, row.e2eId))) {
                 transcript_->setStatus(row.peer, row.e2eId, kNotLeftStatus);
@@ -234,8 +239,8 @@ void Account::bringUp()
     if (started != nullptr) {
         started->start();
     }
-    if (const std::shared_ptr<SeederEngine> held = seeder_; held != nullptr) {
-        held->start();
+    if (seeding != nullptr) {
+        seeding->start();
     }
     {
         const std::lock_guard<std::mutex> lock(stateMutex_);
@@ -318,6 +323,7 @@ void Account::close()
             groupDht_->stop();
             groupDht_.reset();
         }
+        groupDhtNode_.reset();
     }
     session.reset();
     {
@@ -398,14 +404,17 @@ GroupLink Account::groupLink(client::RelayFitter fitting)
     };
     link.dhtNode = [this]() {
         const std::lock_guard<std::mutex> lock(sessionMutex_);
+        if (groupDhtNode_.has_value()) {
+            return *groupDhtNode_;
+        }
         if (groupDht_ == nullptr) {
             groupDht_ = openSession().openGroupDht();
         }
-        const std::optional<bazarish::i2p::DhtNode> node = groupDht_->dhtNode();
-        if (!node) {
+        groupDhtNode_ = groupDht_->dhtNode();
+        if (!groupDhtNode_.has_value()) {
             throw std::logic_error("the group's torrent host runs no DHT");
         }
-        return *node;
+        return *groupDhtNode_;
     };
     link.addDhtPeer = [this](const std::string& infoHash, const std::string& peer) {
         const std::lock_guard<std::mutex> lock(sessionMutex_);

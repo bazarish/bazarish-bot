@@ -202,8 +202,8 @@ private:
     const std::shared_ptr<const client::FileSource> files_ = client::localFiles();
     std::shared_ptr<GroupEngine> group_;
     std::shared_ptr<SeederEngine> seeder_;
-    // A group's DHT node for the files posted in it; opened on first use.
     std::shared_ptr<bazarish::i2p::TorrentHost> groupDht_;
+    std::optional<bazarish::i2p::DhtNode> groupDhtNode_;
 
     std::mutex lifecycleMutex_;
     mutable std::mutex stateMutex_;

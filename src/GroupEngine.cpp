@@ -3,6 +3,7 @@
 
 
 #include <MessageTypes.hpp>
+#include <Seeder.hpp>
 #include <TorrentShelf.hpp>
 
 #include <bazarish/Descriptor.hpp>
@@ -395,7 +396,7 @@ void GroupEngine::onIncoming(const client::IncomingMessage& message)
         prefetched.dht = openDht();
     }
     if (!message.sentByUs && isPost(message.contentType)) {
-        if (message.contentType != kTypeText) {
+        if (message.contentType != kTypeText && !prefetched.offer.has_value()) {
             prefetched.media = link_.media(message.e2eId, message.contentType);
         }
         client::RelayedPost sizing;
@@ -725,7 +726,7 @@ void GroupEngine::askSeedLocked(const std::string& infoHash, const Prefetched& p
     }
     const std::int64_t now = clock_();
     std::int64_t& askedAt = seedAskedAt_[infoHash];
-    if (askedAt != 0 && now - askedAt < kAskSeedEveryMs) {
+    if (askedAt != 0 && now - askedAt < client::kAskSeedEveryMs) {
         return;
     }
     askedAt = now;

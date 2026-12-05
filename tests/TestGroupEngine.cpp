@@ -79,6 +79,7 @@ struct Fake {
     std::optional<Bytes> mediaBytes;
     int told = 0;
     i2p::DhtNode dht{std::string(kB32Chars, 'n') + ".b32.i2p", kGroupDhtPort};
+    bool dhtDown = false;
     std::vector<std::pair<std::string, std::string>> dhtPeers;
     std::vector<std::pair<std::string, std::string>> seedAsks;
     std::map<std::pair<std::string, std::string>, nlohmann::json> offers;
@@ -184,7 +185,12 @@ GroupLink linkFor(Fake& fake)
         return count;
     };
     link.media = [&fake](const std::string&, const std::string&) { return fake.mediaBytes; };
-    link.dhtNode = [&fake]() { return fake.dht; };
+    link.dhtNode = [&fake]() {
+        if (fake.dhtDown) {
+            throw std::runtime_error("no DHT here");
+        }
+        return fake.dht;
+    };
     link.addDhtPeer = [&fake](const std::string& infoHash, const std::string& peer) {
         fake.dhtPeers.emplace_back(infoHash, peer);
     };
@@ -432,12 +438,12 @@ void checkFileOffers(const fs::path& dir)
     CHECK(fake.dhtPeers.size() == 2);
     engine.onIncoming(ask);
     CHECK(fake.seedAsks.size() == 1);
-    now += kAskSeedEveryMs;
+    now += client::kAskSeedEveryMs;
     engine.onIncoming(ask);
     CHECK(fake.seedAsks.size() == 2);
     client::IncomingMessage stranger = incoming("fp-out", client::kTypeFileSeed);
     stranger.refId = ticket.infoHash;
-    now += kAskSeedEveryMs;
+    now += client::kAskSeedEveryMs;
     engine.onIncoming(stranger);
     CHECK(fake.seedAsks.size() == 2);
 
@@ -468,7 +474,7 @@ void checkFileOffers(const fs::path& dir)
     const auto passedToAnn = fake.offers.find({ann, "f3"});
     CHECK(passedToAnn != fake.offers.end());
     CHECK(client::torrentTicketFromJson(passedToAnn->second.at("torrent")).peers.empty());
-    now += kAskSeedEveryMs;
+    now += client::kAskSeedEveryMs;
     ask = incoming(ann, client::kTypeFileSeed);
     ask.refId = ticket.infoHash;
     engine.onIncoming(ask);
@@ -476,9 +482,21 @@ void checkFileOffers(const fs::path& dir)
     client::IncomingMessage unpost = incoming(bea, "delete");
     unpost.refId = "f3";
     engine.onIncoming(unpost);
-    now += kAskSeedEveryMs;
+    now += client::kAskSeedEveryMs;
     engine.onIncoming(ask);
     CHECK(fake.seedAsks.back() == std::make_pair(ann, ticket.infoHash));
+
+    fake.dhtDown = true;
+    fake.mediaBytes = Bytes{0x01};
+    fake.forget();
+    client::IncomingMessage stale = post;
+    stale.e2eId = "f4";
+    engine.onIncoming(stale);
+    pump(engine);
+    CHECK(fake.offers.count({bea, "f4"}) == 0);
+    CHECK(fake.take("tell", ann).size() == 1);
+    fake.dhtDown = false;
+    fake.mediaBytes.reset();
 }
 
 }  // namespace

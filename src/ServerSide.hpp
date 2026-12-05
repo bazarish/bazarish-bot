@@ -48,6 +48,7 @@ public:
     int port() const { return facadePort_; }
 
     const std::string& fingerprint() const { return fingerprint_; }
+    bool runsTorrents() const { return router_.has_value() && router_->get().capabilities().torrents; }
 
     std::string serveDestinationFor(const std::string& account, const client::AddressKeys& keys);
     std::optional<std::int64_t> destinationRenewalAt(const std::string& account) const;
