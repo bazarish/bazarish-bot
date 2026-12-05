@@ -30,6 +30,8 @@ const kKinds = [
     ["seeder", N_("Seeder")],
 ];
 const kBytesPerGigabyte = 1024 * 1024 * 1024;
+const kQuotaStepsPerGigabyte = 100;
+const kShortFingerprintChars = 16;
 const kSeederServices = {
     pending: N_("Waiting for approval"),
     active: N_("Served"),
@@ -186,7 +188,7 @@ function base64Of(file) {
 }
 
 function nameOf(fingerprint) {
-    return names[fingerprint] || fingerprint.slice(0, 16) + "...";
+    return names[fingerprint] || shortFingerprint(fingerprint);
 }
 
 function when(milliseconds) {
@@ -194,7 +196,7 @@ function when(milliseconds) {
 }
 
 function labelOf(account) {
-    return account.name || account.fingerprint.slice(0, 16) || account.id;
+    return account.name || account.fingerprint.slice(0, kShortFingerprintChars) || account.id;
 }
 
 function kindPicker(value) {
@@ -215,7 +217,7 @@ function kindLabel(kind) {
 
 function kindHint() {
     return node("p", "hint",
-        t("A bot writes to each contact from a separate address. A group writes to all members from one address. Its posts arrive faster, and a server holding several members sees that they share a group."));
+        t("A bot writes to each contact from a separate address. A group writes to all members from one address. Its posts arrive faster, and a server holding several members sees that they share a group. A seeder keeps and seeds the files its users send it."));
 }
 
 function progressText(done, total) {
@@ -1782,7 +1784,7 @@ function tally(pairs) {
 }
 
 function shortFingerprint(fingerprint) {
-    return fingerprint.slice(0, 16) + "...";
+    return fingerprint.slice(0, kShortFingerprintChars) + "...";
 }
 
 async function viewGroup() {
@@ -2049,7 +2051,7 @@ async function viewMembers() {
 }
 
 function gigabytes(bytes) {
-    return Math.round(bytes / kBytesPerGigabyte * 100) / 100;
+    return Math.round(bytes / kBytesPerGigabyte * kQuotaStepsPerGigabyte) / kQuotaStepsPerGigabyte;
 }
 
 async function viewSeeder() {
@@ -2066,7 +2068,7 @@ async function viewSeeder() {
     const quota = node("input", "field field-narrow");
     quota.type = "number";
     quota.min = "0";
-    quota.step = "0.01";
+    quota.step = String(1 / kQuotaStepsPerGigabyte);
     quota.value = String(gigabytes(state.config.defaultQuota));
     const said = node("p", "hint");
     const save = node("button", "btn", t("Save"));
@@ -2121,7 +2123,7 @@ async function viewSeeder() {
             const own = node("input", "field field-narrow");
             own.type = "number";
             own.min = "0";
-            own.step = "0.01";
+            own.step = String(1 / kQuotaStepsPerGigabyte);
             own.value = String(gigabytes(user.quota));
             const setQuota = node("button", "btn btn-quiet btn-small", t("Set quota"));
             setQuota.type = "button";
