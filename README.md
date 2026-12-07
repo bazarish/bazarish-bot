@@ -86,3 +86,7 @@ one place, and the interface says so where it offers the export.
 |---|---|
 | [docs/Api.md](docs/Api.md) | The REST API a bot is written against |
 | [docs/Design.md](docs/Design.md) | How the daemon is put together and why |
+
+## License
+
+GPL-3.0, see `LICENSE`. The `common` submodule is MIT.
