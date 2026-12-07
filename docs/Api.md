@@ -137,7 +137,7 @@ curl -s -X POST http://127.0.0.1:8450/v1/pictures \
 ```
 
 A picture travels inside the message, so it has a limit: the decoded bytes are at
-most **515207 bytes**, what the 512 KiB message leaves for media once everything
+most **504732 bytes**, what the 512 KiB message leaves for media once everything
 else it may carry is counted, the same cap the client's composer shrinks a photo to. The daemon does
 not shrink or re-encode anything; a larger picture is refused with `413`.
 
@@ -149,9 +149,9 @@ in the conversation has the type `image` and the name as its text.
 
 ### Files
 
-A file of at most 515207 bytes travels inside its message, like a picture. A larger
-file is announced in the message by its name, size, type and SHA-256. Its bytes go from
-one side to the other over a one-time I2P address when the receiver asks for them.
+A file of at most 504732 bytes travels inside its message, like a picture. A larger
+file is sent as an encrypted torrent: the message names it with its name, size, type and
+SHA-256, and this account seeds it over I2P (`docs-main`, `api/FileTransfer.md`).
 Either way a file of any size is sent by naming it, and the daemon picks the way by the
 size it reads:
 
@@ -167,8 +167,7 @@ curl -s -X POST http://127.0.0.1:8450/v1/files \
 
 The path is absolute and names a regular file on this host; otherwise the answer is
 `400` or `404`. A file carried in the message is read once and kept with the message. A
-larger one is read once to announce it and again each time the peer asks for it, so it
-stays at that path, unchanged, until the peer has it.
+larger one is seeded from that path, so it stays there, unchanged, while it is seeded.
 
 A file that comes in is a line of the type `file`:
 
@@ -307,7 +306,7 @@ it, so the `id` of the last line of one page is the `before` of the next.
 | `peer` | the contact the conversation is with |
 | `outgoing` | true for a line this account sent |
 | `type` | the line's type, below |
-| `text` | the text; for a `file`, its name |
+| `text` | the text; for a `file` or `video`, its name |
 | `sentAt` | when it was sent, in Unix milliseconds |
 | `edited` | whether it was revised |
 | `status` | on a line this account sent: `sending`, `delivered`, `read` or `failed` (*Sending in bulk*) |
@@ -315,7 +314,7 @@ it, so the `id` of the last line of one page is the `before` of the next.
 | `replyTo` | the `messageId` the line answers; on a `bot.callback`, the message whose keyboard was pressed |
 | `keyboard` | the inline keyboard it carries |
 | `reactions` | `[{"reactor": ..., "emoji": ...}]` |
-| `file` | on a `file`: `name`, `size`, `mime`, `sha256` and `path`, where it was sent from or downloaded to |
+| `file` | on a `file` or `video`: `name`, `size`, `mime`, `sha256` and `path`, where it was sent from or downloaded to |
 | `author` | in a group: the name of the member who wrote the line |
 | `fromHost` | in a group: true when the group itself posted the line |
 
@@ -325,7 +324,7 @@ A field with nothing in it is left out, except `id`, `peer`, `outgoing`, `type`,
 | Type | The line |
 |---|---|
 | `text` | a text message |
-| `image`, `audio`, `file` | a picture, a voice note, a file |
+| `image`, `audio`, `video`, `file` | a picture, a voice note, a video, a file |
 | `contact.request` | a contact request, with the text that came with it |
 | `bot.command` | a command: `text` is `/` and its name, then a space and its arguments when there are any, as in `/balance usd` |
 | `bot.callback` | a press on a keyboard button: `text` is the button's `data`, `replyTo` the `messageId` of the message the keyboard is on |

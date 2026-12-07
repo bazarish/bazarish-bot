@@ -36,7 +36,7 @@ refused, a client's `user` account among them.
 - A **seeder** sends as a bot does. It seeds each user's files from a destination
   of that user's own, made when the user first writes, so the files of different
   users are not linked by address (`docs-main`, `Seeder.md`). The files lie under
-  the state directory, next to the account database.
+  `.seeder/<account>/` beside the account database.
 
 Contact requests leave from an address of their own in every kind. The shared
 address lives by the same rule as any other: an hour at most, and closed after
