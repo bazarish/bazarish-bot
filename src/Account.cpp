@@ -6,9 +6,11 @@
 #include <ApiClient.hpp>
 #include <KeyedDatabase.hpp>
 #include <ServiceSchedule.hpp>
+#include <TorrentBuild.hpp>
 
 #include <bazarish/Bytes.hpp>
 #include <bazarish/Clock.hpp>
+#include <bazarish/Limits.hpp>
 #include <bazarish/Log.hpp>
 #include <bazarish/PathText.hpp>
 
@@ -1041,12 +1043,15 @@ std::string Account::sendFile(
     line.peer = peer;
     line.type = client::kTypeFile;
     line.text = files_->name(path);
-    line.file = FileInfo{line.text, std::filesystem::file_size(pathFromUtf8(path)), {}, {}, path};
+    const std::uintmax_t size = std::filesystem::file_size(pathFromUtf8(path));
+    line.file = FileInfo{line.text, size, {}, {}, path};
     line.replyTo = replyTo;
+    const bool torrent = size > kMaxMediaBytes || line.text.size() > kMaxMediaNameBytes;
+    const std::string key = torrent ? toHex(randomBytes(client::kTorrentKeyBytes)) : std::string();
     return sendLine(std::move(line),
         [&](client::Session& session, const std::string& id, const client::DeliveryWatch& watch,
             const std::string& after) {
-            session.sendFile(peer, path, id, watch, replyTo, false, after);
+            session.sendFile(peer, path, id, watch, replyTo, false, after, {}, key);
         });
 }
 
