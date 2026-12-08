@@ -42,6 +42,11 @@ Runtime::Runtime(Config config)
     }
 }
 
+std::filesystem::path Runtime::i2pDirectory() const
+{
+    return config_.stateDir / kI2pDirectory;
+}
+
 Runtime::~Runtime()
 {
     stop();
@@ -49,12 +54,12 @@ Runtime::~Runtime()
 
 i2p::Router& Runtime::router()
 {
-    client::setRouterTransit(settings_.transit());
+    client::setRouterRole(kRouterRole);
     client::setTunnelPrivacy(settings_.privacy());
     if (settings_.transport() == Settings::Transport::eSam) {
         client::setSamTransport(settings_.samHost(), settings_.samPort());
     }
-    return client::sharedI2pRouter(config_.stateDir / kI2pDirectory);
+    return client::sharedI2pRouter(i2pDirectory());
 }
 
 ServerSide& Runtime::serverSide()
@@ -65,7 +70,7 @@ ServerSide& Runtime::serverSide()
             log::info("transport: SAM at {}:{}", settings_.samHost(), settings_.samPort());
         } else {
             log::info("transport: a router of our own under {}",
-                (config_.stateDir / kI2pDirectory).string());
+                i2pDirectory().string());
         }
         i2p::Router& shared = router();
         auto mailbox = std::make_unique<ServerSide>(

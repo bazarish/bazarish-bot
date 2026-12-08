@@ -13,6 +13,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -20,6 +21,9 @@
 #include <vector>
 
 namespace bazarish::bot {
+
+// Picks only what a new i2pd.conf holds; the file decides from then on.
+inline constexpr i2p::Role kRouterRole = i2p::Role::eServer;
 
 class Runtime {
 public:
@@ -31,6 +35,7 @@ public:
 
     const Config& config() const { return config_; }
     Settings& settings() { return settings_; }
+    std::filesystem::path i2pDirectory() const;
 
     struct Summary {
         std::string id;

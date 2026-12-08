@@ -1244,7 +1244,7 @@ void HttpFace::operatorRoutes()
                 {"samHost", settings.samHost()},
                 {"samPort", settings.samPort()},
                 {"privacy", std::string(privacyName(settings.privacy()))},
-                {"transit", settings.transit()},
+                {"transit", i2p::confOption(runtime_.i2pDirectory(), kRouterRole, "notransit") != "true"},
                 {"operator", operator_.operatorFingerprint()},
             });
         });
@@ -1271,7 +1271,8 @@ void HttpFace::operatorRoutes()
                 runtime_.settings().setPrivacy(*parsed);
             }
             if (body.contains("transit")) {
-                runtime_.settings().setTransit(body.at("transit").get<bool>());
+                i2p::setConfOption(runtime_.i2pDirectory(), kRouterRole, "notransit",
+                    body.at("transit").get<bool>() ? "false" : "true");
             }
             return http::jsonResponse({{"ok", true}});
         });
