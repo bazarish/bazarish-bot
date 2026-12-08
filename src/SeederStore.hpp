@@ -46,6 +46,7 @@ struct SeedFile {
     std::uint64_t quotaBytes = 0;
     std::int64_t acceptedAt = 0;
     std::int64_t wantedAt = 0;
+    std::optional<std::int64_t> until;
 };
 
 class SeederStore {

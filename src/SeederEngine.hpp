@@ -6,6 +6,7 @@
 #include <Seeder.hpp>
 #include <Session.hpp>
 
+#include <bazarish/Clock.hpp>
 #include <bazarish/I2pTorrents.hpp>
 
 #include <condition_variable>
@@ -26,6 +27,8 @@ namespace bazarish::bot {
 
 inline constexpr std::int64_t kSeederTickMs = 5 * 1000;
 inline constexpr std::int64_t kSeederRedialMs = 30 * 1000;
+inline constexpr std::int64_t kMaxSeedHoldDays = 3;
+inline constexpr std::int64_t kMaxSeedHoldMs = kMaxSeedHoldDays * kSecondsPerDay * kMillisPerSecond;
 
 struct SeederLink {
     std::function<void(const std::string& peer)> accept;
@@ -105,7 +108,10 @@ private:
     void seedLocked(const SeederUser& user, const client::IncomingMessage& message);
     void stopLocked(const std::string& fingerprint, const std::string& infoHash, bool all);
     void dropFileLocked(const SeedFile& file, std::optional<client::SeedPhase> told);
-    void fitLocked(const SeederUser& user, std::uint64_t incomingBytes, std::uint64_t incomingFiles);
+    bool roomLocked(
+        const SeederUser& user, std::uint64_t incomingBytes, std::uint64_t incomingFiles, std::int64_t nowMs) const;
+    void fitLocked(
+        const SeederUser& user, std::uint64_t incomingBytes, std::uint64_t incomingFiles, std::int64_t nowMs);
     void limitUser(const std::string& fingerprint, const std::function<void(SeederUser&)>& change);
     void expireLocked(const SeederUser& user, std::int64_t nowMs);
     Plan planLocked(std::int64_t nowMs);

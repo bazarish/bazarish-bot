@@ -40,6 +40,10 @@ constexpr std::uint64_t kThreeFiles = 3;
 constexpr std::uint64_t kManyFiles = 100;
 constexpr std::int64_t kTimerSeconds = 60;
 constexpr std::int64_t kSecondMs = 1000;
+constexpr std::int64_t kHoldMs = kSecondsPerHour * kMillisPerSecond;
+constexpr std::int64_t kLongHoldDays = 10;
+constexpr std::int64_t kLongHoldMs = kLongHoldDays * kSecondsPerDay * kMillisPerSecond;
+constexpr std::uint64_t kTwoFiles = 2;
 constexpr int kHalfPercent = 50;
 constexpr int kTwoPeers = 2;
 // A bitfield byte: the first and third pieces in.
@@ -219,6 +223,13 @@ client::IncomingMessage seedOf(const std::string& peer, const Torrent& torrent)
 {
     client::IncomingMessage message = from(peer, client::kTypeSeed);
     message.seedJson = client::seedRequestToJson(client::SeedRequest{torrent.file, {kPeer}}).dump();
+    return message;
+}
+
+client::IncomingMessage heldSeedOf(const std::string& peer, const Torrent& torrent, const std::int64_t until)
+{
+    client::IncomingMessage message = from(peer, client::kTypeSeed);
+    message.seedJson = client::seedRequestToJson(client::SeedRequest{torrent.file, {kPeer}, until}).dump();
     return message;
 }
 
@@ -615,6 +626,109 @@ void checkLimits(const fs::path& dir)
     CHECK(filesOf(engine, gus) == 0);
 }
 
+void checkHolds(const fs::path& dir)
+{
+    std::int64_t now = 1000;
+    Fake fake;
+    const std::string hal = Identity::generate().fingerprint();
+    const Torrent pinned = torrentOf(dir, "pinned.bin", 'p');
+    const Torrent plain = torrentOf(dir, "plain.bin", 'q');
+    const Torrent newer = torrentOf(dir, "newer.bin", 'r');
+    const Torrent story = torrentOf(dir, "story.bin", 's');
+    const Torrent late = torrentOf(dir, "late.bin", 't');
+    const auto later = [&now]() { now += kSecondMs; };
+
+    SeederEngine engine(dir / "holds.db", linkFor(fake), [&now]() { return now; });
+    engine.setConfig(SeederConfig{true, kRoomyQuota, kTwoFiles});
+    const std::int64_t pinnedUntil = now + kHoldMs;
+    engine.onIncoming(heldSeedOf(hal, pinned, pinnedUntil));
+    later();
+    engine.onIncoming(seedOf(hal, plain));
+    later();
+    engine.onIncoming(seedOf(hal, newer));
+    engine.tick();
+    FakeHost& host = *fake.hosts.at(0);
+    CHECK(filesOf(engine, hal) == kTwoFiles);
+    CHECK(host.holds(pinned.infoHash) && host.holds(newer.infoHash));
+    CHECK(!host.holds(plain.infoHash));
+
+    later();
+    const std::int64_t storyCap = now + kMaxSeedHoldMs;
+    engine.onIncoming(heldSeedOf(hal, story, now + kLongHoldMs));
+    engine.tick();
+    CHECK(host.holds(pinned.infoHash) && host.holds(story.infoHash));
+    CHECK(!host.holds(newer.infoHash));
+
+    fake.take(hal);
+    later();
+    engine.onIncoming(seedOf(hal, late));
+    std::vector<client::SeederState> states = fake.take(hal);
+    CHECK(states.size() == 1);
+    CHECK(fileIn(states[0], late.infoHash)->phase == client::SeedPhase::eNoRoom);
+    CHECK(!fileIn(states[0], pinned.infoHash).has_value());
+    CHECK(filesOf(engine, hal) == kTwoFiles);
+
+    engine.setFileLimit(hal, 1);
+    engine.setQuota(hal, kFileBytes);
+    CHECK(filesOf(engine, hal) == kTwoFiles);
+    engine.setQuota(hal, kRoomyQuota);
+    engine.setFileLimit(hal, kTwoFiles);
+
+    now = pinnedUntil;
+    engine.tick();
+    CHECK(!host.holds(pinned.infoHash));
+    CHECK(host.holds(story.infoHash));
+    engine.onIncoming(from(hal, client::kTypeSeederAck));
+    states = fake.take(hal);
+    CHECK(states.size() == 1);
+    CHECK(fileIn(states[0], pinned.infoHash)->phase == client::SeedPhase::eEvicted);
+
+    now = storyCap - 1;
+    engine.tick();
+    CHECK(host.holds(story.infoHash));
+    now = storyCap;
+    engine.tick();
+    CHECK(!host.holds(story.infoHash));
+    CHECK(filesOf(engine, hal) == 0);
+}
+
+void checkHoldStore(const fs::path& dir)
+{
+    const std::int64_t now = 1000;
+    const std::string ivy = Identity::generate().fingerprint();
+    const Torrent held = torrentOf(dir, "held.bin", 'h');
+    const Torrent loose = torrentOf(dir, "loose.bin", 'l');
+    const fs::path file = dir / "hold-store.db";
+    {
+        SeederStore store(file);
+        store.putFile(SeedFile{ivy, held.infoHash, {kPeer}, held.charged, now, now, now + kHoldMs}, held.file);
+        store.putFile(SeedFile{ivy, loose.infoHash, {kPeer}, loose.charged, now, now + 1, std::nullopt}, loose.file);
+    }
+    SeederStore store(file);
+    std::vector<SeedFile> files = store.files(ivy);
+    CHECK(files.size() == kTwoFiles);
+    CHECK(files[0].infoHash == held.infoHash && files[0].until == now + kHoldMs);
+    CHECK(files[1].infoHash == loose.infoHash && !files[1].until.has_value());
+
+    store.putFile(SeedFile{ivy, held.infoHash, {kPeer}, held.charged, now, now, std::nullopt}, held.file);
+    CHECK(!store.files(ivy)[0].until.has_value());
+    store.putFile(SeedFile{ivy, held.infoHash, {kPeer}, held.charged, now, now, now + kHoldMs}, held.file);
+    store.removeFile(ivy, held.infoHash);
+    store.putFile(SeedFile{ivy, held.infoHash, {kPeer}, held.charged, now, now, std::nullopt}, held.file);
+    files = store.files(ivy);
+    CHECK(files.size() == kTwoFiles);
+    CHECK(!files[0].until.has_value() && !files[1].until.has_value());
+
+    const client::SeedRequest request{held.file, {kPeer}, now + kHoldMs};
+    const client::SeedRequest read = client::seedRequestFromJson(client::seedRequestToJson(request));
+    CHECK(read.until == request.until && read.peers == request.peers && read.torrentFile == request.torrentFile);
+    const nlohmann::json bare = client::seedRequestToJson(client::SeedRequest{held.file, {kPeer}});
+    CHECK(!bare.contains("until"));
+    CHECK(!client::seedRequestFromJson(bare).until.has_value());
+    CHECK(client::seedPhaseName(client::SeedPhase::eNoRoom) == "no-room");
+    CHECK(client::seedPhaseFromName("no-room") == client::SeedPhase::eNoRoom);
+}
+
 }  // namespace
 
 int main()
@@ -627,6 +741,8 @@ try {
     checkFailures(dir);
     checkUnlockedHost(dir);
     checkLimits(dir);
+    checkHolds(dir);
+    checkHoldStore(dir);
     return 0;
 } catch (...) {
     return testutil::failed();

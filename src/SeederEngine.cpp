@@ -35,6 +35,11 @@ int percentOf(const i2p::TorrentState& state)
     return static_cast<int>(have * client::kFullPercent / state.length);
 }
 
+bool heldUntilLater(const SeedFile& file, const std::int64_t nowMs)
+{
+    return file.until.has_value() && *file.until > nowMs;
+}
+
 client::SeedFileState fileState(
     const std::string& infoHash, const std::map<std::string, i2p::TorrentState>& states)
 {
@@ -202,9 +207,10 @@ void SeederEngine::seedLocked(const SeederUser& user, const client::IncomingMess
         newsLocked(user.fingerprint, {infoHash, client::SeedPhase::eRefused, 0, 0});
         return;
     }
+    const std::int64_t nowMs = clock_();
     const std::vector<SeedFile> held = store_.files(user.fingerprint);
     if (std::any_of(held.begin(), held.end(), [&](const SeedFile& file) { return file.infoHash == infoHash; })) {
-        store_.wantFile(user.fingerprint, infoHash, clock_());
+        store_.wantFile(user.fingerprint, infoHash, nowMs);
         const auto known = live_.find({user.fingerprint, infoHash});
         noteLocked(user.fingerprint,
             known != live_.end() ? known->second : client::SeedFileState{infoHash, client::SeedPhase::eConnecting, 0, 0});
@@ -215,16 +221,38 @@ void SeederEngine::seedLocked(const SeederUser& user, const client::IncomingMess
         return;
     }
     const std::uint64_t charged = meta.length + request.torrentFile.size();
-    fitLocked(user, charged, 1);
-    const std::int64_t nowMs = clock_();
-    store_.putFile(SeedFile{user.fingerprint, infoHash, request.peers, charged, nowMs, nowMs}, request.torrentFile);
+    if (!roomLocked(user, charged, 1, nowMs)) {
+        newsLocked(user.fingerprint, {infoHash, client::SeedPhase::eNoRoom, 0, 0});
+        return;
+    }
+    fitLocked(user, charged, 1, nowMs);
+    std::optional<std::int64_t> until;
+    if (request.until.has_value()) {
+        until = std::min(*request.until, nowMs + kMaxSeedHoldMs);
+    }
+    store_.putFile(
+        SeedFile{user.fingerprint, infoHash, request.peers, charged, nowMs, nowMs, until}, request.torrentFile);
     headerNews_.insert(user.fingerprint);
     noteLocked(user.fingerprint, {infoHash, client::SeedPhase::eConnecting, 0, 0});
     dueLocked();
 }
 
-void SeederEngine::fitLocked(
-    const SeederUser& user, const std::uint64_t incomingBytes, const std::uint64_t incomingFiles)
+bool SeederEngine::roomLocked(const SeederUser& user, const std::uint64_t incomingBytes,
+    const std::uint64_t incomingFiles, const std::int64_t nowMs) const
+{
+    std::uint64_t heldBytes = 0;
+    std::uint64_t heldFiles = 0;
+    for (const SeedFile& file : store_.files(user.fingerprint)) {
+        if (heldUntilLater(file, nowMs)) {
+            heldBytes += file.quotaBytes;
+            ++heldFiles;
+        }
+    }
+    return heldBytes + incomingBytes <= user.quota && heldFiles + incomingFiles <= user.fileLimit;
+}
+
+void SeederEngine::fitLocked(const SeederUser& user, const std::uint64_t incomingBytes,
+    const std::uint64_t incomingFiles, const std::int64_t nowMs)
 {
     const std::vector<SeedFile> held = store_.files(user.fingerprint);
     std::uint64_t used = store_.used(user.fingerprint);
@@ -232,6 +260,9 @@ void SeederEngine::fitLocked(
     for (const SeedFile& leastWanted : held) {
         if (used + incomingBytes <= user.quota && count + incomingFiles <= user.fileLimit) {
             break;
+        }
+        if (heldUntilLater(leastWanted, nowMs)) {
+            continue;
         }
         dropFileLocked(leastWanted, client::SeedPhase::eEvicted);
         used -= leastWanted.quotaBytes;
@@ -250,11 +281,10 @@ void SeederEngine::stopLocked(const std::string& fingerprint, const std::string&
 
 void SeederEngine::expireLocked(const SeederUser& user, const std::int64_t nowMs)
 {
-    if (user.timerSeconds <= 0) {
-        return;
-    }
     for (const SeedFile& file : store_.files(user.fingerprint)) {
-        if (file.acceptedAt + user.timerSeconds * kMillisPerSecond <= nowMs) {
+        if (file.until.has_value() && *file.until <= nowMs) {
+            dropFileLocked(file, client::SeedPhase::eEvicted);
+        } else if (user.timerSeconds > 0 && file.acceptedAt + user.timerSeconds * kMillisPerSecond <= nowMs) {
             dropFileLocked(file, std::nullopt);
         }
     }
@@ -626,7 +656,7 @@ void SeederEngine::limitUser(const std::string& fingerprint, const std::function
         }
         change(*user);
         store_.putUser(*user);
-        fitLocked(*user, 0, 0);
+        fitLocked(*user, 0, 0, clock_());
         headerNews_.insert(fingerprint);
         flushLocked(fingerprint, actions);
     }

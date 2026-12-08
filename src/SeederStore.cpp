@@ -12,6 +12,8 @@ namespace {
 constexpr std::int64_t kConfigRow = 1;
 constexpr const char* kUserColumns = "fingerprint, service, quota, fileLimit, timerSeconds, keys, since";
 constexpr const char* kFileColumns = "fingerprint, infohash, peers, size, acceptedAt, wantedAt";
+constexpr const char* kHeldFileColumns = "f.fingerprint, f.infohash, f.peers, f.size, f.acceptedAt, f.wantedAt,"
+                                         " h.until IS NOT NULL, COALESCE(h.until, 0)";
 
 std::int64_t asNumber(const std::uint64_t value)
 {
@@ -59,6 +61,9 @@ SeedFile readFile(const Statement& row)
     file.quotaBytes = asSize(row.number(3));
     file.acceptedAt = row.number(4);
     file.wantedAt = row.number(5);
+    if (row.number(6) != 0) {
+        file.until = row.number(7);
+    }
     return file;
 }
 
@@ -76,6 +81,8 @@ SeederStore::SeederStore(const std::filesystem::path& file)
                   " infohash TEXT NOT NULL, torrent BLOB NOT NULL, peers TEXT NOT NULL,"
                   " size INTEGER NOT NULL, acceptedAt INTEGER NOT NULL, wantedAt INTEGER NOT NULL,"
                   " PRIMARY KEY (fingerprint, infohash))");
+    database_.run("CREATE TABLE IF NOT EXISTS seeder_holds (fingerprint TEXT NOT NULL,"
+                  " infohash TEXT NOT NULL, until INTEGER NOT NULL, PRIMARY KEY (fingerprint, infohash))");
     database_.run("CREATE TABLE IF NOT EXISTS seeder_resume (fingerprint TEXT NOT NULL,"
                   " infohash TEXT NOT NULL, have BLOB NOT NULL, PRIMARY KEY (fingerprint, infohash))");
 
@@ -146,7 +153,7 @@ void SeederStore::putUser(const SeederUser& user)
 
 void SeederStore::removeUser(const std::string& fingerprint)
 {
-    for (const char* const table : {"seeder_resume", "seeder_files", "seeder_users"}) {
+    for (const char* const table : {"seeder_resume", "seeder_holds", "seeder_files", "seeder_users"}) {
         Statement remove(database_, std::string("DELETE FROM ") + table + " WHERE fingerprint = ?");
         remove.bind(1, fingerprint);
         (void)remove.step();
@@ -156,8 +163,9 @@ void SeederStore::removeUser(const std::string& fingerprint)
 std::vector<SeedFile> SeederStore::files(const std::string& fingerprint) const
 {
     Statement query(database_,
-        std::string("SELECT ") + kFileColumns
-            + " FROM seeder_files WHERE fingerprint = ? ORDER BY wantedAt, acceptedAt, rowid");
+        std::string("SELECT ") + kHeldFileColumns
+            + " FROM seeder_files f LEFT JOIN seeder_holds h USING (fingerprint, infohash)"
+              " WHERE f.fingerprint = ? ORDER BY f.wantedAt, f.acceptedAt, f.rowid");
     query.bind(1, fingerprint);
     std::vector<SeedFile> files;
     while (query.step()) {
@@ -190,6 +198,18 @@ void SeederStore::putFile(const SeedFile& file, const Bytes& torrentFile)
     upsert.bind(6, file.wantedAt);
     upsert.bind(7, torrentFile);
     (void)upsert.step();
+    if (file.until.has_value()) {
+        Statement hold(database_, "INSERT OR REPLACE INTO seeder_holds (fingerprint, infohash, until) VALUES (?, ?, ?)");
+        hold.bind(1, file.fingerprint);
+        hold.bind(2, file.infoHash);
+        hold.bind(3, *file.until);
+        (void)hold.step();
+    } else {
+        Statement release(database_, "DELETE FROM seeder_holds WHERE fingerprint = ? AND infohash = ?");
+        release.bind(1, file.fingerprint);
+        release.bind(2, file.infoHash);
+        (void)release.step();
+    }
 }
 
 void SeederStore::wantFile(const std::string& fingerprint, const std::string& infoHash, const std::int64_t wantedAt)
@@ -203,7 +223,7 @@ void SeederStore::wantFile(const std::string& fingerprint, const std::string& in
 
 void SeederStore::removeFile(const std::string& fingerprint, const std::string& infoHash)
 {
-    for (const char* const table : {"seeder_resume", "seeder_files"}) {
+    for (const char* const table : {"seeder_resume", "seeder_holds", "seeder_files"}) {
         Statement remove(database_, std::string("DELETE FROM ") + table + " WHERE fingerprint = ? AND infohash = ?");
         remove.bind(1, fingerprint);
         remove.bind(2, infoHash);
