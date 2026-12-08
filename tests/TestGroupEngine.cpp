@@ -152,6 +152,10 @@ GroupLink linkFor(Fake& fake)
                 fake.sent.push_back({"members", peer, {}, {}, {}, {},
                     client::memberListToJson(post.members), false, {}});
                 break;
+            case client::RelayKind::ePin:
+                fake.sent.push_back({"pin", peer, post.ref, post.pinned ? "pinned" : "unpinned", {}, {}, {},
+                    false, {}});
+                break;
             }
         }
         if (fake.away.count(peer) != 0) {
@@ -696,6 +700,23 @@ try {
 
         CHECK(engine.blockFor(ann).members == 6);
 
+        CHECK(engine.blockFor(ann).timer == client::kChatTimerOff);
+        config.timer = kSecondsPerDay;
+        engine.setConfig(config);
+        CHECK(fake.states.size() == 6);
+        CHECK(engine.blockFor(ann).timer == kSecondsPerDay);
+        CHECK(engine.config().timer == kSecondsPerDay);
+        config.timer = kSecondsPerDay + 1;
+        bool refusedTimer = false;
+        try {
+            engine.setConfig(config);
+        } catch (const std::exception&) {
+            refusedTimer = true;
+        }
+        CHECK(refusedTimer);
+        config.timer = kSecondsPerDay;
+        fake.states.clear();
+
         config.kind = client::GroupKind::eChannel;
         engine.setConfig(config);
         engine.refreshMemberCount();
@@ -724,6 +745,36 @@ try {
         engine.onIncoming(commandFrom(ann, "delete", "p4"));
         pump(engine);
         CHECK(fake.take("delete", cid).empty());
+
+        const auto pinFrom = [](const std::string& from, const std::string& ref, const bool pinned) {
+            client::IncomingMessage message = incoming(from, client::kTypePin);
+            message.refId = ref;
+            message.pinned = pinned;
+            return message;
+        };
+        engine.onIncoming(pinFrom(ann, "p4", true));
+        pump(engine);
+        CHECK(fake.take("pin", cid).empty());
+        engine.onIncoming(pinFrom(bob, "p4", true));
+        pump(engine);
+        for (const std::string& peer : {ann, bob, cid}) {
+            const std::vector<Sent> pins = fake.take("pin", peer);
+            CHECK(pins.size() == 1 && pins[0].id == "p4" && pins[0].text == "pinned");
+        }
+        GroupConfig withHistory = engine.config();
+        withHistory.historySize = 1;
+        engine.setConfig(withHistory);
+        const std::string newcomer = member();
+        join(engine, fake, newcomer, "Newt");
+        pump(engine);
+        CHECK(fake.take("relay", newcomer).size() == 1);
+        const std::vector<Sent> newcomerPins = fake.take("pin", newcomer);
+        CHECK(newcomerPins.size() == 1 && newcomerPins[0].id == "p4");
+        engine.exclude(newcomer);
+        engine.onIncoming(pinFrom(bob, "p4", false));
+        pump(engine);
+        CHECK(fake.take("pin", cid).back().text == "unpinned");
+        fake.forget();
 
         engine.onIncoming(commandFrom(bob, "contact", "Bob"));
         CHECK(fake.take("tell", bob).empty());

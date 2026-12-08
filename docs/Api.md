@@ -361,6 +361,7 @@ The settings:
 | `historySize` | how many recent posts a newcomer receives, `0` or more; with history off it also sets the buffer the group keeps, which is never shorter than ten posts (*An account without history*) |
 | `contactRequests` | `true` lets members ask each other to be contacts |
 | `language` | the language of the texts the group sends its members: `en`, `ru`, `es`, `zh` or `ar` |
+| `timer` | the auto-delete timer members' devices apply, in seconds: `0` (off), `3600`, `86400`, `604800` or `2592000` |
 
 A member's `state` is `naming` while they choose a name, `pending` while their
 request to join waits, `member`, `left` (left or excluded; writing to the group
@@ -392,7 +393,7 @@ curl -s -X POST http://127.0.0.1:8450/v1/group \
 
 ```json
 {"kind": "group", "joinMode": "approval", "historySize": 20,
- "contactRequests": true, "language": "en"}
+ "contactRequests": true, "language": "en", "timer": 0}
 ```
 
 ## Seeders

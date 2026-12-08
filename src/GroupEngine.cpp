@@ -307,6 +307,7 @@ client::GroupBlock GroupEngine::blockFor(const std::string& peer) const
         block.write = writesLocked(found->second);
     }
     block.at = clock_();
+    block.timer = config_.timer;
     return block;
 }
 
@@ -554,6 +555,14 @@ void GroupEngine::handleLocked(
         const std::optional<Post> post = store_.post(message.refId);
         if (post && post->author == peer) {
             deletePostLocked(post->id);
+        }
+        return;
+    }
+    if (message.contentType == client::kTypePin) {
+        const std::optional<Post> post = store_.post(message.refId);
+        if (member.admin && post && !post->deleted) {
+            store_.setPinned(post->id, message.pinned);
+            (void)store_.appendLog(LogKind::ePin, post->id);
         }
         return;
     }
@@ -886,6 +895,7 @@ void GroupEngine::deletePostLocked(const std::string& id)
     }
     post->deleted = true;
     store_.updatePost(*post);
+    store_.setPinned(post->id, false);
     (void)store_.appendLog(LogKind::eDelete, post->id);
 }
 
@@ -1008,6 +1018,7 @@ std::optional<std::function<void()>> GroupEngine::nextRelayLocked(Member& member
     std::vector<std::int64_t> seqs;
     std::set<std::string> carried;
     std::set<std::string> counted;
+    std::set<std::string> pinsSent;
     const auto add = [&items, &seqs](client::RelayedPost item, const std::int64_t seq) {
         items.push_back(std::move(item));
         seqs.push_back(seq);
@@ -1059,6 +1070,18 @@ std::optional<std::function<void()>> GroupEngine::nextRelayLocked(Member& member
             if (!own && !post->deleted) {
                 add(relayedLocked(*post), entry.seq);
                 carried.insert(post->id);
+            }
+            if (!post->deleted && store_.pinned(post->id) && pinsSent.insert(post->id).second) {
+                client::RelayedPost pin = about(client::RelayKind::ePin, post->id);
+                pin.pinned = true;
+                add(std::move(pin), entry.seq);
+            }
+            break;
+        case LogKind::ePin:
+            if (!post->deleted && pinsSent.insert(post->id).second) {
+                client::RelayedPost pin = about(client::RelayKind::ePin, post->id);
+                pin.pinned = store_.pinned(post->id);
+                add(std::move(pin), entry.seq);
             }
             break;
         case LogKind::eEdit:
@@ -1258,11 +1281,15 @@ void GroupEngine::setConfig(const GroupConfig& config)
     if (config.historySize < 0) {
         throw std::runtime_error("the history size cannot be negative");
     }
+    if (!client::isChatTimerChoice(config.timer)) {
+        throw std::runtime_error("the auto-delete timer is not one of the choices");
+    }
     (void)copyText(config.language, Copy::eAskName);
     Actions actions;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         const bool kindChanged = config.kind != config_.kind;
+        const bool timerChanged = config.timer != config_.timer;
         const bool listChanged = kindChanged || config.contactRequests != config_.contactRequests;
         store_.setConfig(config);
         config_ = config;
@@ -1274,9 +1301,9 @@ void GroupEngine::setConfig(const GroupConfig& config)
                 }
             }
         }
-        if (kindChanged) {
+        if (kindChanged || timerChanged) {
             for (const auto& [fingerprint, member] : members_) {
-                if (member.state == MemberState::eMember && !member.admin) {
+                if (member.state == MemberState::eMember && (timerChanged || !member.admin)) {
                     actions.push_back(
                         [this, peer = fingerprint]() { link_.state(peer, watchRefusal(peer)); });
                 }

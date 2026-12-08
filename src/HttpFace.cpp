@@ -465,6 +465,7 @@ nlohmann::json groupConfigJson(const GroupConfig& config)
         {"historySize", config.historySize},
         {"contactRequests", config.contactRequests},
         {"language", config.language},
+        {"timer", config.timer},
     };
 }
 
@@ -723,6 +724,9 @@ std::vector<SharedRoute> sharedRoutes()
                 }
                 if (body.contains("language")) {
                     config.language = body.at("language").get<std::string>();
+                }
+                if (body.contains("timer")) {
+                    config.timer = body.at("timer").get<std::int64_t>();
                 }
                 group->setConfig(config);
                 return http::jsonResponse(groupConfigJson(group->config()));

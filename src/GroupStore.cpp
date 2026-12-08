@@ -40,7 +40,7 @@ constexpr Named kStateNames[] = {
     {MemberState::eBanned, "banned"},
 };
 
-constexpr const char* kLogKindNames[] = {"post", "edit", "delete", "reactions", "roster"};
+constexpr const char* kLogKindNames[] = {"post", "edit", "delete", "reactions", "roster", "pin"};
 
 MemberState memberStateFromName(const std::string& name)
 {
@@ -155,6 +155,7 @@ GroupStore::GroupStore(const std::filesystem::path& file)
     database_.run("CREATE TABLE IF NOT EXISTS hosted_config (row INTEGER PRIMARY KEY, kind TEXT NOT NULL,"
                   " joinMode TEXT NOT NULL, historySize INTEGER NOT NULL,"
                   " contactRequests INTEGER NOT NULL, language TEXT NOT NULL)");
+    database_.run("CREATE TABLE IF NOT EXISTS hosted_timer (row INTEGER PRIMARY KEY, seconds INTEGER NOT NULL)");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_members (fingerprint TEXT PRIMARY KEY,"
                   " name TEXT NOT NULL, nameKey TEXT NOT NULL, state TEXT NOT NULL,"
                   " admin INTEGER NOT NULL, contactable INTEGER NOT NULL, cursor INTEGER NOT NULL,"
@@ -189,6 +190,7 @@ GroupStore::GroupStore(const std::filesystem::path& file)
                   " author TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (requester, author))");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_offline (fingerprint TEXT PRIMARY KEY,"
                   " since INTEGER NOT NULL)");
+    database_.run("CREATE TABLE IF NOT EXISTS hosted_pins (postId TEXT PRIMARY KEY)");
 
     Statement seed(database_, "INSERT OR IGNORE INTO hosted_config (row, kind, joinMode, historySize,"
                               " contactRequests, language) VALUES (?, ?, ?, ?, ?, ?)");
@@ -200,6 +202,10 @@ GroupStore::GroupStore(const std::filesystem::path& file)
     seed.bind(5, flag(defaults.contactRequests));
     seed.bind(6, defaults.language);
     (void)seed.step();
+    Statement seedTimer(database_, "INSERT OR IGNORE INTO hosted_timer (row, seconds) VALUES (?, ?)");
+    seedTimer.bind(1, kConfigRow);
+    seedTimer.bind(2, defaults.timer);
+    (void)seedTimer.step();
 }
 
 GroupConfig GroupStore::config() const
@@ -216,6 +222,12 @@ GroupConfig GroupStore::config() const
     config.historySize = query.number(2);
     config.contactRequests = query.number(3) != 0;
     config.language = query.text(4);
+    Statement timer(database_, "SELECT seconds FROM hosted_timer WHERE row = ?");
+    timer.bind(1, kConfigRow);
+    if (!timer.step()) {
+        throw std::runtime_error("group store: the auto-delete timer row is missing");
+    }
+    config.timer = timer.number(0);
     return config;
 }
 
@@ -230,6 +242,10 @@ void GroupStore::setConfig(const GroupConfig& config)
     update.bind(5, config.language);
     update.bind(6, kConfigRow);
     (void)update.step();
+    Statement timer(database_, "UPDATE hosted_timer SET seconds = ? WHERE row = ?");
+    timer.bind(1, config.timer);
+    timer.bind(2, kConfigRow);
+    (void)timer.step();
 }
 
 std::vector<Member> GroupStore::members() const
@@ -465,6 +481,21 @@ std::optional<RosterChange> GroupStore::roster(const std::int64_t seq) const
     }
     return RosterChange{
         static_cast<RosterKind>(query.number(0)), query.text(1), query.text(2), query.number(3)};
+}
+
+void GroupStore::setPinned(const std::string& postId, const bool pinned)
+{
+    Statement change(database_, pinned ? "INSERT OR IGNORE INTO hosted_pins (postId) VALUES (?)"
+                                       : "DELETE FROM hosted_pins WHERE postId = ?");
+    change.bind(1, postId);
+    (void)change.step();
+}
+
+bool GroupStore::pinned(const std::string& postId) const
+{
+    Statement query(database_, "SELECT 1 FROM hosted_pins WHERE postId = ?");
+    query.bind(1, postId);
+    return query.step();
 }
 
 void GroupStore::setReaction(

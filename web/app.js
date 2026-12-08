@@ -1827,6 +1827,16 @@ async function viewGroup() {
     contactLine.append(contacts, node("span", null, t("Members may ask an author for contact")));
     box.append(contactLine);
 
+    const timer = node("select", "field field-narrow");
+    for (const [seconds, label] of kGroupTimers) {
+        const option = node("option", null, t(label));
+        option.value = String(seconds);
+        timer.append(option);
+    }
+    timer.value = String(config.timer);
+    box.append(node("label", "field-label", t("Auto-delete")), timer);
+    box.append(node("p", "hint", t("Members' devices delete each message this long after it is sent or read")));
+
     const botLanguage = node("select", "field field-narrow");
     for (const [code, name] of kLanguages) {
         const option = node("option", null, name);
@@ -1850,6 +1860,7 @@ async function viewGroup() {
                 historySize: Number(history.value),
                 contactRequests: contacts.checked,
                 language: botLanguage.value,
+                timer: Number(timer.value),
             });
             said.textContent = t("Saved");
         } catch (error) {
@@ -2341,6 +2352,16 @@ function bytesText(bytes) {
 const kSecondsPerMinute = 60;
 const kSecondsPerHour = 60 * kSecondsPerMinute;
 const kSecondsPerDay = 24 * kSecondsPerHour;
+// The auto-delete choices of common's kChatTimerChoices.
+const kTimerWeekDays = 7;
+const kTimerMonthDays = 30;
+const kGroupTimers = [
+    [0, N_("Off")],
+    [kSecondsPerHour, N_("1 hour")],
+    [kSecondsPerDay, N_("1 day")],
+    [kTimerWeekDays * kSecondsPerDay, N_("7 days")],
+    [kTimerMonthDays * kSecondsPerDay, N_("30 days")],
+];
 
 function uptimeText(seconds) {
     const days = Math.floor(seconds / kSecondsPerDay);

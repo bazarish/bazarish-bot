@@ -39,6 +39,7 @@ enum class LogKind {
     eDelete,
     eReactions,
     eRoster,
+    ePin,
 };
 
 struct GroupConfig {
@@ -47,6 +48,7 @@ struct GroupConfig {
     std::int64_t historySize = kDefaultHistorySize;
     bool contactRequests = true;
     std::string language = kDefaultGroupLanguage;
+    std::int64_t timer = client::kChatTimerOff;
 };
 
 struct Member {
@@ -146,6 +148,8 @@ public:
     std::optional<RosterChange> roster(std::int64_t seq) const;
 
     void setReaction(const std::string& postId, const std::string& member, const std::string& emoji);
+    void setPinned(const std::string& postId, bool pinned);
+    bool pinned(const std::string& postId) const;
     std::map<std::string, std::int64_t> reactionCounts(
         const std::string& postId, const std::string& leavingOut) const;
 

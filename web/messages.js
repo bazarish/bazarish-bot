@@ -1,6 +1,13 @@
 // Bazarish project (c) 2026
 window.bazarishMessages = {
     "ar": {
+        "Auto-delete": "الحذف التلقائي",
+        "Members' devices delete each message this long after it is sent or read": "تحذف أجهزة الأعضاء كل رسالة بعد هذه المدة من إرسالها أو قراءتها",
+        "Off": "معطّل",
+        "1 hour": "ساعة واحدة",
+        "1 day": "يوم واحد",
+        "7 days": "7 أيام",
+        "30 days": "30 يومًا",
         " · edited": " · معدّلة",
         "%1 (%2 free)": "⁦%1⁩ (متاح ⁦%2⁩)",
         "%1 B": "⁦%1⁩ بايت",
@@ -284,6 +291,13 @@ window.bazarishMessages = {
         "Users": "المستخدمون"
     },
     "es": {
+        "Auto-delete": "Borrado automático",
+        "Members' devices delete each message this long after it is sent or read": "Los dispositivos de los miembros borran cada mensaje este tiempo después de enviarlo o leerlo",
+        "Off": "Desactivado",
+        "1 hour": "1 hora",
+        "1 day": "1 día",
+        "7 days": "7 días",
+        "30 days": "30 días",
         " · edited": " · editado",
         "%1 (%2 free)": "%1 (%2 libres)",
         "%1 B": "%1 B",
@@ -567,6 +581,13 @@ window.bazarishMessages = {
         "Users": "Usuarios"
     },
     "ru": {
+        "Auto-delete": "Автоудаление",
+        "Members' devices delete each message this long after it is sent or read": "Устройства участников удаляют каждое сообщение через это время после отправки или прочтения",
+        "Off": "Выключено",
+        "1 hour": "1 час",
+        "1 day": "1 день",
+        "7 days": "7 дней",
+        "30 days": "30 дней",
         " · edited": " · изменено",
         "%1 (%2 free)": "%1 (свободно %2)",
         "%1 B": "%1 Б",
@@ -850,6 +871,13 @@ window.bazarishMessages = {
         "Users": "Пользователи"
     },
     "zh": {
+        "Auto-delete": "自动删除",
+        "Members' devices delete each message this long after it is sent or read": "成员设备会在消息发送或已读后经过这段时间将其删除",
+        "Off": "关闭",
+        "1 hour": "1 小时",
+        "1 day": "1 天",
+        "7 days": "7 天",
+        "30 days": "30 天",
         " · edited": " · 已编辑",
         "%1 (%2 free)": "%1（可用 %2）",
         "%1 B": "%1 B",
