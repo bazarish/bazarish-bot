@@ -154,8 +154,16 @@ GroupStore::GroupStore(const std::filesystem::path& file)
 {
     database_.run("CREATE TABLE IF NOT EXISTS hosted_config (row INTEGER PRIMARY KEY, kind TEXT NOT NULL,"
                   " joinMode TEXT NOT NULL, historySize INTEGER NOT NULL,"
-                  " contactRequests INTEGER NOT NULL, language TEXT NOT NULL)");
-    database_.run("CREATE TABLE IF NOT EXISTS hosted_timer (row INTEGER PRIMARY KEY, seconds INTEGER NOT NULL)");
+                  " contactRequests INTEGER NOT NULL, language TEXT NOT NULL, timer INTEGER NOT NULL)");
+    // Remove after 2026-12-22, once the deployed bots have moved the group timer into hosted_config.
+    if (!Statement(database_, "SELECT 1 FROM pragma_table_info('hosted_config') WHERE name = 'timer'").step()) {
+        database_.run("ALTER TABLE hosted_config ADD COLUMN timer INTEGER NOT NULL DEFAULT 0");
+    }
+    if (Statement(database_, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hosted_timer'").step()) {
+        database_.run("UPDATE hosted_config SET timer = (SELECT seconds FROM hosted_timer t WHERE t.row = hosted_config.row)"
+                      " WHERE EXISTS (SELECT 1 FROM hosted_timer t WHERE t.row = hosted_config.row)");
+        database_.run("DROP TABLE hosted_timer");
+    }
     database_.run("CREATE TABLE IF NOT EXISTS hosted_members (fingerprint TEXT PRIMARY KEY,"
                   " name TEXT NOT NULL, nameKey TEXT NOT NULL, state TEXT NOT NULL,"
                   " admin INTEGER NOT NULL, contactable INTEGER NOT NULL, cursor INTEGER NOT NULL,"
@@ -193,7 +201,7 @@ GroupStore::GroupStore(const std::filesystem::path& file)
     database_.run("CREATE TABLE IF NOT EXISTS hosted_pins (postId TEXT PRIMARY KEY)");
 
     Statement seed(database_, "INSERT OR IGNORE INTO hosted_config (row, kind, joinMode, historySize,"
-                              " contactRequests, language) VALUES (?, ?, ?, ?, ?, ?)");
+                              " contactRequests, language, timer) VALUES (?, ?, ?, ?, ?, ?, ?)");
     const GroupConfig defaults;
     seed.bind(1, kConfigRow);
     seed.bind(2, groupKindName(defaults.kind));
@@ -201,16 +209,13 @@ GroupStore::GroupStore(const std::filesystem::path& file)
     seed.bind(4, defaults.historySize);
     seed.bind(5, flag(defaults.contactRequests));
     seed.bind(6, defaults.language);
+    seed.bind(7, defaults.timer);
     (void)seed.step();
-    Statement seedTimer(database_, "INSERT OR IGNORE INTO hosted_timer (row, seconds) VALUES (?, ?)");
-    seedTimer.bind(1, kConfigRow);
-    seedTimer.bind(2, defaults.timer);
-    (void)seedTimer.step();
 }
 
 GroupConfig GroupStore::config() const
 {
-    Statement query(database_, "SELECT kind, joinMode, historySize, contactRequests, language"
+    Statement query(database_, "SELECT kind, joinMode, historySize, contactRequests, language, timer"
                                " FROM hosted_config WHERE row = ?");
     query.bind(1, kConfigRow);
     if (!query.step()) {
@@ -222,30 +227,22 @@ GroupConfig GroupStore::config() const
     config.historySize = query.number(2);
     config.contactRequests = query.number(3) != 0;
     config.language = query.text(4);
-    Statement timer(database_, "SELECT seconds FROM hosted_timer WHERE row = ?");
-    timer.bind(1, kConfigRow);
-    if (!timer.step()) {
-        throw std::runtime_error("group store: the auto-delete timer row is missing");
-    }
-    config.timer = timer.number(0);
+    config.timer = query.number(5);
     return config;
 }
 
 void GroupStore::setConfig(const GroupConfig& config)
 {
     Statement update(database_, "UPDATE hosted_config SET kind = ?, joinMode = ?, historySize = ?,"
-                                " contactRequests = ?, language = ? WHERE row = ?");
+                                " contactRequests = ?, language = ?, timer = ? WHERE row = ?");
     update.bind(1, groupKindName(config.kind));
     update.bind(2, joinModeName(config.joinMode));
     update.bind(3, config.historySize);
     update.bind(4, flag(config.contactRequests));
     update.bind(5, config.language);
-    update.bind(6, kConfigRow);
+    update.bind(6, config.timer);
+    update.bind(7, kConfigRow);
     (void)update.step();
-    Statement timer(database_, "UPDATE hosted_timer SET seconds = ? WHERE row = ?");
-    timer.bind(1, config.timer);
-    timer.bind(2, kConfigRow);
-    (void)timer.step();
 }
 
 std::vector<Member> GroupStore::members() const
