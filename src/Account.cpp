@@ -14,6 +14,7 @@
 #include <bazarish/Log.hpp>
 #include <bazarish/PathText.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <limits>
@@ -61,6 +62,13 @@ client::TransferEventFn transferHandler(const std::shared_ptr<Transfers>& transf
         transcript->noteTransfer(moved->peer, moved->messageId, moved->state);
         wakeup->wake();
     };
+}
+
+std::size_t liveAliases(const client::Session& session)
+{
+    const std::vector<client::Session::AliasHolding> held = session.aliasNames();
+    return static_cast<std::size_t>(std::count_if(held.begin(), held.end(),
+        [](const client::Session::AliasHolding& holding) { return holding.bound && holding.live; }));
 }
 
 }  // namespace
@@ -1286,16 +1294,11 @@ void Account::noteAliases(const client::Session& session)
 {
     std::vector<Alias> held;
     for (const client::Session::AliasHolding& holding : session.aliasNames()) {
-        if (!holding.inApp) {
-            continue;
-        }
-        held.push_back({holding.alias, holding.notAfter, holding.autoRenew,
-            holding.bindingWanted, holding.bindingWanted && holding.bound});
+        held.push_back({holding.alias, holding.notAfter, holding.renewAfter, holding.bound,
+            holding.bound && holding.live});
     }
-    const bool depositCovers = session.aliasDepositCovers();
     const std::lock_guard<std::mutex> lock(stateMutex_);
     aliases_.held = std::move(held);
-    aliases_.depositCovers = depositCovers;
 }
 
 void Account::checkAliases()
@@ -1353,11 +1356,12 @@ void Account::runAliasErrand(const client::Session::AliasErrandContext& context)
             const std::lock_guard<std::mutex> lock(sessionMutex_);
             if (session_ != nullptr) {
                 aliasesAnswered_ = true;
+                const std::size_t liveBefore = liveAliases(*session_);
                 session_->applyAliasErrand(result);
                 noteAliases(*session_);
                 if (session_->aliasNames().empty()) {
                     note = "No alias is registered to this account";
-                } else if (result.pointed) {
+                } else if (liveAliases(*session_) > liveBefore) {
                     note = "The aliases now point here";
                 } else if (session_->aliasUpdatePending()) {
                     ok = false;

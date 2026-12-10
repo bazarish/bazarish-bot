@@ -435,11 +435,10 @@ nlohmann::json aliasesJson(const Account::Aliases& aliases)
     nlohmann::json held = nlohmann::json::array();
     for (const Account::Alias& alias : aliases.held) {
         held.push_back({{"alias", alias.alias}, {"notAfter", alias.notAfter},
-            {"autoRenew", alias.autoRenew}, {"resolving", alias.resolving},
+            {"renewAfter", alias.renewAfter}, {"resolving", alias.resolving},
             {"live", alias.live}});
     }
-    nlohmann::json body = {{"aliases", held}, {"depositCovers", aliases.depositCovers},
-        {"checking", aliases.checking}};
+    nlohmann::json body = {{"aliases", held}, {"checking", aliases.checking}};
     if (aliases.checked) {
         body["checked"] = {{"ok", aliases.checked->ok}, {"note", aliases.checked->note}};
     }

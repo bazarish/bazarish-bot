@@ -920,8 +920,7 @@ async function viewContacts() {
 }
 
 function aliasTerm(alias) {
-    const day = new Date(alias.notAfter * 1000).toLocaleDateString();
-    return alias.autoRenew ? t("renews %1", day) : t("expires %1", day);
+    return t("renews %1", new Date(alias.renewAfter * 1000).toLocaleDateString());
 }
 
 function aliasState(alias) {
@@ -934,11 +933,8 @@ function aliasState(alias) {
 async function viewAliases() {
     const view = node("section", "view");
     view.append(node("h1", "view-title", t("Aliases")));
-    view.append(node("p", "hint",
-        t("Aliases are bought in the alias registry. Sign in there with a signature from the Sign page.")));
 
     const rows = node("div", "rows");
-    const note = node("p", "hint");
     const outcome = node("p", "hint");
     const check = node("button", "btn", t("Check aliases"));
 
@@ -974,8 +970,6 @@ async function viewAliases() {
             rows.append(row);
         }
         decorateCopies(rows);
-        note.textContent = state.aliases.length > 0 && !state.depositCovers
-            ? t("The deposit will not cover the next renewal") : "";
         check.disabled = state.checking;
         check.textContent = state.checking ? t("Asking...") : t("Check aliases");
         if (state.checked) {
@@ -1005,7 +999,7 @@ async function viewAliases() {
     if (state.checking) {
         follow();
     }
-    view.append(rows, note);
+    view.append(rows);
     const footer = node("p", "form-footer");
     footer.append(check);
     view.append(footer, outcome);

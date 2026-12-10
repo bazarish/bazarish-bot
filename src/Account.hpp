@@ -138,7 +138,7 @@ public:
     struct Alias {
         std::string alias;
         std::int64_t notAfter = 0;
-        bool autoRenew = true;
+        std::int64_t renewAfter = 0;
         bool resolving = false;
         bool live = false;
     };
@@ -148,7 +148,6 @@ public:
     };
     struct Aliases {
         std::vector<Alias> held;
-        bool depositCovers = true;
         bool checking = false;
         std::optional<AliasCheck> checked;
     };
