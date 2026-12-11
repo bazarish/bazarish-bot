@@ -8,9 +8,11 @@
   // TLS in front of it: what is served here opens the account.
   "listen": {"host": "127.0.0.1", "port": 8450},
 
-  // The fingerprint of the key that signs in to the web interface. Left out, the
-  // first key to sign in there becomes the operator and is written here.
-  // "operator": "<fingerprint>",
+  // The fingerprints of the keys that administer this host, in the web interface
+  // and over its I2P management address. Left out, the first key to sign in to
+  // the web interface becomes the first admin and is written here; the rest join
+  // by a one-time invite.
+  // "admins": ["<fingerprint>"],
 
   // What a sign-in challenge names, so the operator's client shows where it is
   // signing in. Left out: "Bazarish bot", the listen address, "Operator".

@@ -75,6 +75,7 @@ public:
     RouterReport routerReport();
     void setEnabled(const std::string& id, bool enabled);
     Bytes exportEverything();
+    i2p::Router& sharedRouter() { return router(); }
 
 private:
     ServerSide& serverSide();

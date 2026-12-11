@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace bazarish::bot {
 
@@ -14,7 +15,7 @@ struct Config {
     std::string listenHost;
     int listenPort = 0;
     std::string logLevel;
-    std::string operatorFingerprint;
+    std::vector<std::string> admins;
     service::LoginConsumer consumer;
 };
 

@@ -16,10 +16,10 @@ uptime - which is the whole point of running one.
 
 | Face | For |
 |---|---|
-| REST API | the automation the operator writes |
-| Web interface | the operator: the accounts, their contacts, aliases and tokens, signing in elsewhere as one of them, moving them in and out, and the chats themselves |
+| REST API | the automation the administrators write |
+| Management | the administrators: the accounts, their contacts, aliases and tokens, signing in elsewhere as one of them, moving them in and out, and the chats themselves; in the desktop client (New chat, Bots and groups) over I2P, or in a browser |
 
-Both are served over loopback by default. Everything the daemon needs is in one
+The REST API and the web interface are served over loopback by default. Everything the daemon needs is in one
 document; it takes the path to that document and nothing else:
 
 ```
@@ -33,7 +33,14 @@ daemon is built on lives in `common-cpp` and is shared with the desktop client
 ## Installing
 
 Debian 13 is the platform this is built and tested on, and the only one it is
-offered for. Every release carries a package for amd64 and arm64:
+offered for. Every release carries a package for amd64 and arm64.
+`packaging/install.sh` installs it and prints an administrator invitation:
+
+```
+curl -fsSL <install.sh URL> | sudo sh -s -- <package URL or path, {arch} for the architecture>
+```
+
+The package alone installs with
 
 ```
 apt install ./bazarish-bot_<version>_<arch>.deb
@@ -58,18 +65,24 @@ The embedded router is always built in and carries every account in the
 daemon; a daemon that borrows a router already running on the host over SAM
 says so in its interface.
 
-The config listens on loopback; edit `listen` in `/etc/bazarish/bot.json` and
-restart the service to open it elsewhere.
+An invitation for an administrator, valid once and for ten minutes:
 
-Open the address it answers on and sign the challenge it shows with your
-Bazarish account's key in the desktop client. The first key to sign in
-becomes the operator and is written into the config as `operator`; from then on
-that key and no other opens the interface. Everything else - the transport, the
-accounts, the tokens - is set there.
+```
+sudo -u bazarish /usr/lib/bazarish-bot/bazarish-bot --config /etc/bazarish/bot.json --invite
+```
 
-There is one operator for the whole host and one sign-in for every account,
-and an account file here carries no passphrase: the host is the account's
-server and its operator.
+Open the link in the desktop client, or scan its QR code there (New chat,
+Bots and groups, plus). The client signs in with the open account's key and
+lists the server; further administrators are invited from the client or the
+web interface.
+
+The web interface listens on loopback; edit `listen` in `/etc/bazarish/bot.json`
+and restart the service to open it elsewhere. It signs in with the same keys:
+sign the challenge it shows with an administrator's key in the desktop client.
+On a host with no administrator, the first key to sign in becomes one.
+
+Every administrator manages every account, and an account file here carries no
+passphrase: the host is the account's server.
 
 ## One device per account
 

@@ -3,10 +3,18 @@
 #include "Config.hpp"
 #include "HttpFace.hpp"
 #include "Runtime.hpp"
+#include "Admins.hpp"
+#include "QrText.hpp"
+#include "HostFiles.hpp"
+
+#include <ServiceReady.hpp>
 
 #include <BuildVersion.hpp>
 #include <bazarish/Log.hpp>
+#include <bazarish/HttpClient.hpp>
 #include <bazarish/PrivateFile.hpp>
+
+#include <nlohmann/json.hpp>
 
 #include <Restart.hpp>
 
@@ -24,6 +32,9 @@
 namespace {
 
 constexpr const char* kConfigFlag = "--config";
+constexpr const char* kInviteFlag = "--invite";
+constexpr int kHttpOk = 200;
+constexpr int kSecondsPerMinute = 60;
 constexpr const char* kWebDirectory = "web";
 
 std::mutex g_stopMutex;
@@ -46,7 +57,9 @@ void usage()
                 "router, a REST API for automation and a web interface for the operator.\n"
                 "Everything else is set in that interface.\n\n"
                 "Usage:\n"
-                "  bazarish-bot --config <path>\n",
+                "  bazarish-bot --config <path>             run the host\n"
+                "  bazarish-bot --config <path> --invite    print a one-time link that makes\n"
+                "                                           an account an admin of the running host\n",
         bazarish::kBuildVersion);
 }
 
@@ -63,14 +76,42 @@ std::filesystem::path webDirectory(const char* const argv0)
     return std::filesystem::current_path() / kWebDirectory;
 }
 
+int printInvite(const bazarish::bot::Config& config)
+{
+    const std::filesystem::path tokenFile = config.stateDir / bazarish::bot::kLocalTokenFile;
+    const bazarish::Bytes token = bazarish::readFileBytes(tokenFile);
+    bazarish::http::ClientRequest request;
+    request.method = "POST";
+    request.target = "/ui/admins/invites";
+    request.headers[bazarish::bot::kLocalHeader] = std::string(token.begin(), token.end());
+    request.contentType = "application/json";
+    request.body = "{}";
+    const bazarish::http::ClientResponse answer
+        = bazarish::http::request(config.listenHost, config.listenPort, request, {});
+    if (answer.status != kHttpOk) {
+        std::fprintf(stderr, "the host did not make an invite: %s %s\n", answer.error.c_str(), answer.body.c_str());
+        return 1;
+    }
+    const nlohmann::json made = nlohmann::json::parse(answer.body);
+    const std::string link = made.at("link").get<std::string>();
+    std::printf("%s\n%s\n", bazarish::bot::qrText(link).c_str(), link.c_str());
+    std::printf("\nOpen it in the Bazarish app (New chat, Bots and groups) within %d minutes:\n"
+                "the account that opens it becomes an admin of this host. It works once.\n",
+        static_cast<int>(bazarish::bot::kAdminInviteSeconds / kSecondsPerMinute));
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
 {
     std::string configPath;
+    bool invite = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], kConfigFlag) == 0 && i + 1 < argc) {
             configPath = argv[++i];
+        } else if (std::strcmp(argv[i], kInviteFlag) == 0) {
+            invite = true;
         } else {
             usage();
             return 1;
@@ -81,8 +122,11 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    bazarish::log::setComponent("bot");
     const bazarish::bot::Config config = bazarish::bot::readConfig(configPath);
+    if (invite) {
+        return printInvite(config);
+    }
+    bazarish::log::setComponent("bot");
     const auto level = bazarish::log::levelFromString(config.logLevel);
     if (!level) {
         throw std::runtime_error("config: \"logLevel\" is not a level: " + config.logLevel);
@@ -112,10 +156,10 @@ int main(int argc, char** argv)
         const int port = face.start();
         bazarish::log::info(
             "bazarish-bot {} on http://{}:{}", bazarish::kBuildVersion, config.listenHost, port);
-        if (config.operatorFingerprint.empty()) {
-            bazarish::log::info(
-                "open that address: the first key to sign in there operates this host");
+        if (config.admins.empty()) {
+            bazarish::log::info("no admin yet: run with --invite, or sign in at that address first");
         }
+        bazarish::announceReady();
 
         {
             std::unique_lock<std::mutex> lock(g_stopMutex);

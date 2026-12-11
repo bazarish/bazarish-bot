@@ -1,7 +1,8 @@
 // Bazarish project (c) 2026
 #pragma once
 
-#include "OperatorAuth.hpp"
+#include "Admins.hpp"
+#include "ManageFront.hpp"
 #include "Runtime.hpp"
 
 #include <bazarish/HttpServer.hpp>
@@ -25,16 +26,20 @@ public:
     ~HttpFace();
 
     int start();
+    int managePort() const { return managePort_; }
+    std::string manageAddress() const;
     void stop();
     void onRestoreReady(std::function<void()> restore) { restoreReady_ = std::move(restore); }
     void onRestartAsked(std::function<void()> restart) { restartAsked_ = std::move(restart); }
 
 private:
+    enum class Face { eBrowser, eI2p };
+
     void apiRoutes();
-    void operatorRoutes();
-    void accountRoutes();
+    void operatorRoutes(http::Server& server, Face face);
+    void accountRoutes(http::Server& server, Face face);
     std::shared_ptr<Account> accountForToken(const http::Request& request) const;
-    bool signedIn(const http::Request& request) const;
+    std::optional<std::string> admitted(Face face, const http::Request& request);
     std::optional<http::Response> answerEvents(const std::shared_ptr<Account>& account,
         const http::Request& request, http::Responder respond);
     void reapPolls(bool all);
@@ -45,10 +50,15 @@ private:
     };
 
     Runtime& runtime_;
-    OperatorAuth operator_;
+    Admins admins_;
     WebAssets assets_;
     service::PortalSession sessions_;
     std::unique_ptr<http::Server> server_;
+    std::unique_ptr<http::Server> manageServer_;
+    std::unique_ptr<ManageFront> front_;
+    auth::ReplayCache replay_;
+    std::string localToken_;
+    int managePort_ = 0;
     std::function<void()> restoreReady_;
     std::function<void()> restartAsked_;
     std::mutex pollsMutex_;

@@ -1,5 +1,6 @@
 // Bazarish project (c) 2026
 #include "Backup.hpp"
+#include "HostFiles.hpp"
 
 #include <bazarish/JsonRead.hpp>
 #include <bazarish/PrivateFile.hpp>
@@ -64,6 +65,11 @@ std::vector<ZipEntry> checkedEntries(const Bytes& archive)
     return entries;
 }
 
+bool hostOwn(const fs::path& relative)
+{
+    return std::find(kHostOwnFiles.begin(), kHostOwnFiles.end(), relative.generic_string()) != kHostOwnFiles.end();
+}
+
 }  // namespace
 
 Bytes exportBackup(const fs::path& stateDir, const fs::path& configFile,
@@ -78,7 +84,7 @@ Bytes exportBackup(const fs::path& stateDir, const fs::path& configFile,
             found.disable_recursion_pending();
             continue;
         }
-        if (!found->is_regular_file() || relative == kRestoreUpload) {
+        if (!found->is_regular_file() || relative == kRestoreUpload || hostOwn(relative)) {
             continue;
         }
         std::error_code gone;
@@ -115,12 +121,12 @@ void restoreBackup(const Bytes& archive, const fs::path& stateDir)
 {
     const std::vector<ZipEntry> entries = checkedEntries(archive);
     for (const fs::directory_entry& found : fs::directory_iterator(stateDir)) {
-        if (found.path().filename() != kRestoreUpload) {
+        if (found.path().filename() != kRestoreUpload && !hostOwn(found.path().filename())) {
             fs::remove_all(found.path());
         }
     }
     for (const ZipEntry& entry : entries) {
-        if (!entry.name.starts_with(kStatePrefix)) {
+        if (!entry.name.starts_with(kStatePrefix) || hostOwn(insideState(entry.name))) {
             continue;
         }
         const fs::path target = stateDir / insideState(entry.name);

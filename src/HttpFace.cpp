@@ -5,6 +5,8 @@
 #include "KeyboardRules.hpp"
 #include "PictureRules.hpp"
 #include "SystemInfo.hpp"
+#include "ManageFront.hpp"
+#include "HostFiles.hpp"
 
 #include <BuildVersion.hpp>
 #include <QrSvg.hpp>
@@ -15,6 +17,8 @@
 #include <bazarish/JsonRead.hpp>
 #include <bazarish/Log.hpp>
 #include <bazarish/Limits.hpp>
+#include <bazarish/Links.hpp>
+#include <bazarish/PrivateFile.hpp>
 #include <bazarish/Portal.hpp>
 
 #include <nlohmann/json.hpp>
@@ -37,7 +41,7 @@ namespace {
 
 constexpr std::int64_t kSessionSeconds = 12 * 60 * 60;
 constexpr std::size_t kSessionSecretBytes = 32;
-constexpr const char* kOperator = "operator";
+constexpr std::size_t kLocalTokenBytes = 32;
 constexpr const char* kSessionCookie = "bazarish_bot";
 constexpr int kDefaultWaitSeconds = 30;
 // Each held poll is a thread; past this many the caller is told to slow down.
@@ -808,8 +812,7 @@ std::vector<SharedRoute> sharedRoutes()
 
 HttpFace::HttpFace(Runtime& runtime, std::filesystem::path assets)
     : runtime_(runtime)
-    , operator_(runtime.config().path, runtime.config().operatorFingerprint,
-          runtime.config().consumer)
+    , admins_(runtime.config().path, runtime.config().admins, runtime.config().consumer)
     , assets_(std::move(assets))
     , sessions_(sessionSecret(), kSessionSeconds)
 {
@@ -831,17 +834,35 @@ std::shared_ptr<Account> HttpFace::accountForToken(const http::Request& request)
     return runtime_.accountForToken(header.substr(kBearer.size()));
 }
 
-bool HttpFace::signedIn(const http::Request& request) const
+std::optional<std::string> HttpFace::admitted(const Face face, const http::Request& request)
 {
+    if (face == Face::eI2p) {
+        try {
+            return auth::authorizeRequest(http::collectAuthHeaders(request), nowSeconds(), request.method,
+                request.target, Bytes(request.body.begin(), request.body.end()), admins_.list(), replay_);
+        } catch (const std::exception& error) {
+            log::debug("a management call over I2P was refused: {}", error.what());
+            return std::nullopt;
+        }
+    }
     const std::string cookie = request.cookie(kSessionCookie);
     if (cookie.empty()) {
-        return false;
+        return std::nullopt;
     }
     try {
-        return sessions_.verify(cookie, nowSeconds()) == kOperator;
+        const std::string fingerprint = sessions_.verify(cookie, nowSeconds());
+        if (!admins_.contains(fingerprint)) {
+            return std::nullopt;
+        }
+        return fingerprint;
     } catch (const std::exception&) {
-        return false;
+        return std::nullopt;
     }
+}
+
+std::string HttpFace::manageAddress() const
+{
+    return front_->address();
 }
 
 int HttpFace::start()
@@ -852,9 +873,26 @@ int HttpFace::start()
     options.port = runtime_.config().listenPort;
     options.hosts = answeredHosts(runtime_.config());
     server_ = std::make_unique<http::Server>(options);
+
+    http::Server::Options inner;
+    inner.port = 0;
+    manageServer_ = std::make_unique<http::Server>(inner);
+    const int innerPort = manageServer_->start();
+    managePort_ = innerPort;
+    if (innerPort == 0) {
+        throw std::runtime_error("cannot open the loopback listener behind the management address");
+    }
+    const fs::path stateDir = runtime_.config().stateDir;
+    front_ = std::make_unique<ManageFront>(runtime_.sharedRouter(), stateDir / kManageKeysFile,
+        runtime_.settings().privacy(), innerPort);
+    localToken_ = toHex(randomBytes(kLocalTokenBytes));
+    writePrivateFile(stateDir / kLocalTokenFile, localToken_);
+
     apiRoutes();
-    operatorRoutes();
-    accountRoutes();
+    operatorRoutes(*server_, Face::eBrowser);
+    accountRoutes(*server_, Face::eBrowser);
+    operatorRoutes(*manageServer_, Face::eI2p);
+    accountRoutes(*manageServer_, Face::eI2p);
     const int bound = server_->start();
     if (bound == 0) {
         throw std::runtime_error("cannot answer on " + options.host + ":"
@@ -865,6 +903,14 @@ int HttpFace::start()
 
 void HttpFace::stop()
 {
+    if (front_) {
+        front_->stop();
+        front_.reset();
+    }
+    if (manageServer_) {
+        manageServer_->stop();
+        manageServer_.reset();
+    }
     if (server_) {
         server_->stop();
         server_.reset();
@@ -1187,11 +1233,11 @@ void HttpFace::apiRoutes()
         });
 }
 
-void HttpFace::operatorRoutes()
+void HttpFace::operatorRoutes(http::Server& server, const Face face)
 {
     using Handler = std::function<http::Response(const http::Request&)>;
-    const auto operatorOnly = [this](const http::Request& request, const Handler& handler) {
-        if (!signedIn(request)) {
+    const auto operatorOnly = [this, face](const http::Request& request, const Handler& handler) {
+        if (!admitted(face, request)) {
             return failure(401, "sign in first");
         }
         try {
@@ -1201,44 +1247,95 @@ void HttpFace::operatorRoutes()
         }
     };
 
-    server_->get("/ui/state", [this](const http::Request& request) {
-        const bool in = signedIn(request);
+    server.get("/ui/state", [this, face](const http::Request& request) {
+        const std::optional<std::string> in = admitted(face, request);
         nlohmann::json state = {
-            {"claimed", operator_.claimed()},
-            {"signedIn", in},
-            {"challenge", operator_.issueChallenge(nowSeconds())},
+            {"claimed", admins_.claimed()},
+            {"signedIn", in.has_value()},
         };
+        if (face == Face::eBrowser) {
+            state["challenge"] = admins_.issueChallenge(nowSeconds());
+        }
         if (in) {
             state["version"] = kBuildVersion;
+            state["you"] = *in;
         }
         return http::jsonResponse(state);
     });
 
-    server_->post("/ui/login", [this](const http::Request& request) {
+    server.get("/ui/admins", [this, face](const http::Request& request) {
+        const std::optional<std::string> asker = admitted(face, request);
+        if (!asker) {
+            return failure(401, "sign in first");
+        }
+        return http::jsonResponse({{"admins", admins_.list()}, {"you", *asker}});
+    });
+
+    server.del("/ui/admins/{segment}", [this, face](const http::Request& request) {
+        const std::optional<std::string> asker = admitted(face, request);
+        if (!asker) {
+            return failure(401, "sign in first");
+        }
         try {
-            const nlohmann::json body = bazarish::parseJson(request.body);
-            operator_.signIn(body.value("challenge", std::string()),
-                body.value("blob", std::string()), nowSeconds());
-            http::Response response = http::jsonResponse({{"ok", true}});
-            response.headers["Set-Cookie"] = std::string(kSessionCookie) + "="
-                + sessions_.issue(kOperator, nowSeconds())
-                + "; Path=/; HttpOnly; SameSite=Strict";
-            return response;
+            admins_.remove(request.captures.at(0), *asker);
+            return http::jsonResponse({{"ok", true}});
         } catch (const std::exception& error) {
-            log::warn("panel sign-in refused: {}", error.what());
-            return failure(401, error.what());
+            return failure(400, error.what());
         }
     });
 
-    server_->post("/ui/logout", [this](const http::Request& request) {
-        sessions_.revoke(request.cookie(kSessionCookie), nowSeconds());
-        http::Response response = http::jsonResponse({{"ok", true}});
-        response.headers["Set-Cookie"]
-            = std::string(kSessionCookie) + "=; Path=/; HttpOnly; Max-Age=0";
-        return response;
+    server.post("/ui/admins/invites", [this, operatorOnly, face](const http::Request& request) {
+        const auto invite = [this](const http::Request&) {
+            const Admins::Invite made = admins_.invite(nowSeconds());
+            const std::string link = webLink(std::string(kBotHostKind) + "d=" + front_->address() + "&i=" + made.secret);
+            return http::jsonResponse({{"link", link}, {"expiresAt", made.expiresAt}, {"qr", qr::svg(link)}});
+        };
+        if (face == Face::eBrowser && !localToken_.empty() && request.header(kLocalHeader) == localToken_) {
+            return invite(request);
+        }
+        return operatorOnly(request, invite);
     });
 
-    server_->get("/ui/settings", [this, operatorOnly](const http::Request& request) {
+    if (face == Face::eI2p) {
+        server.post("/ui/admins/join", [this](const http::Request& request) {
+            try {
+                const std::string fingerprint = auth::verifyRequest(http::collectAuthHeaders(request), nowSeconds(),
+                    request.method, request.target, Bytes(request.body.begin(), request.body.end()), replay_);
+                const nlohmann::json body = bazarish::parseJson(request.body);
+                admins_.join(body.value("invite", std::string()), fingerprint, nowSeconds());
+                return http::jsonResponse({{"ok", true}, {"you", fingerprint}});
+            } catch (const std::exception& error) {
+                log::warn("an admin invite was refused: {}", error.what());
+                return failure(403, error.what());
+            }
+        });
+    }
+
+    if (face == Face::eBrowser) {
+        server.post("/ui/login", [this](const http::Request& request) {
+            try {
+                const nlohmann::json body = bazarish::parseJson(request.body);
+                const std::string fingerprint = admins_.signIn(body.value("challenge", std::string()),
+                    body.value("blob", std::string()), nowSeconds());
+                http::Response response = http::jsonResponse({{"ok", true}});
+                response.headers["Set-Cookie"] = std::string(kSessionCookie) + "="
+                    + sessions_.issue(fingerprint, nowSeconds()) + "; Path=/; HttpOnly; SameSite=Strict";
+                return response;
+            } catch (const std::exception& error) {
+                log::warn("panel sign-in refused: {}", error.what());
+                return failure(401, error.what());
+            }
+        });
+
+        server.post("/ui/logout", [this](const http::Request& request) {
+            sessions_.revoke(request.cookie(kSessionCookie), nowSeconds());
+            http::Response response = http::jsonResponse({{"ok", true}});
+            response.headers["Set-Cookie"] = std::string(kSessionCookie) + "=; Path=/; HttpOnly; Max-Age=0";
+            return response;
+        });
+    }
+
+    server.get("/ui/settings", [this, operatorOnly](const http::Request& request) {
         return operatorOnly(request, [this](const http::Request&) {
             Settings& settings = runtime_.settings();
             return http::jsonResponse({
@@ -1248,12 +1345,13 @@ void HttpFace::operatorRoutes()
                 {"samPort", settings.samPort()},
                 {"privacy", std::string(privacyName(settings.privacy()))},
                 {"transit", i2p::confOption(runtime_.i2pDirectory(), kRouterRole, "notransit") != "true"},
-                {"operator", operator_.operatorFingerprint()},
+                {"manageAddress", front_->address()},
+                {"listen", runtime_.config().listenHost + ":" + std::to_string(runtime_.config().listenPort)},
             });
         });
     });
 
-    server_->post("/ui/settings", [this, operatorOnly](const http::Request& request) {
+    server.post("/ui/settings", [this, operatorOnly](const http::Request& request) {
         return operatorOnly(request, [this](const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             if (body.contains("transport")) {
@@ -1281,13 +1379,13 @@ void HttpFace::operatorRoutes()
         });
     });
 
-    server_->get("/ui/link", [this, operatorOnly](const http::Request& request) {
+    server.get("/ui/link", [this, operatorOnly](const http::Request& request) {
         return operatorOnly(request, [this](const http::Request&) {
             return http::jsonResponse(linkJson(runtime_.routerReport()));
         });
     });
 
-    server_->get("/ui/system", [this, operatorOnly](const http::Request& request) {
+    server.get("/ui/system", [this, operatorOnly](const http::Request& request) {
         return operatorOnly(request, [this](const http::Request&) {
             const Runtime::RouterReport router = runtime_.routerReport();
             const MemoryUse memory = memoryUse();
@@ -1312,13 +1410,14 @@ void HttpFace::operatorRoutes()
                         : "embedded"},
                 {"router", routerJson},
                 {"memory", {{"residentBytes", memory.residentBytes},
-                               {"peakBytes", memory.peakBytes}}},
-                {"disk", {{"stateBytes", disk.stateBytes}, {"freeBytes", disk.freeBytes}}},
+                               {"peakBytes", memory.peakBytes}, {"totalBytes", memory.totalBytes}}},
+                {"disk", {{"stateBytes", disk.stateBytes}, {"freeBytes", disk.freeBytes},
+                             {"totalBytes", disk.totalBytes}}},
             });
         });
     });
 
-    server_->get("/ui/system/backup", [this, operatorOnly](const http::Request& request) {
+    server.get("/ui/system/backup", [this, operatorOnly](const http::Request& request) {
         return operatorOnly(request, [this](const http::Request&) {
             const Bytes archive = runtime_.exportEverything();
             http::Response response;
@@ -1330,7 +1429,7 @@ void HttpFace::operatorRoutes()
         });
     });
 
-    server_->post("/ui/system/restore", [this, operatorOnly](const http::Request& request) {
+    server.post("/ui/system/restore", [this, operatorOnly](const http::Request& request) {
         return operatorOnly(request, [this](const http::Request& call) {
             const std::uint64_t offset = std::stoull(call.query("offset"));
             const fs::path upload = runtime_.config().stateDir / kRestoreUpload;
@@ -1354,7 +1453,7 @@ void HttpFace::operatorRoutes()
         });
     });
 
-    server_->post("/ui/system/restart", [this, operatorOnly](const http::Request& request) {
+    server.post("/ui/system/restart", [this, operatorOnly](const http::Request& request) {
         return operatorOnly(request, [this](const http::Request&) {
             log::warn("the operator asked for a restart");
             restartAsked_();
@@ -1362,7 +1461,7 @@ void HttpFace::operatorRoutes()
         });
     });
 
-    server_->post("/ui/system/restore/commit", [this, operatorOnly](const http::Request& request) {
+    server.post("/ui/system/restore/commit", [this, operatorOnly](const http::Request& request) {
         return operatorOnly(request, [this](const http::Request&) {
             const fs::path upload = runtime_.config().stateDir / kRestoreUpload;
             std::ifstream in(upload, std::ios::binary);
@@ -1376,7 +1475,7 @@ void HttpFace::operatorRoutes()
         });
     });
 
-    server_->get("/ui/accounts", [this, operatorOnly](const http::Request& request) {
+    server.get("/ui/accounts", [this, operatorOnly](const http::Request& request) {
         return operatorOnly(request, [this](const http::Request&) {
             nlohmann::json array = nlohmann::json::array();
             for (const Runtime::Summary& summary : runtime_.accounts()) {
@@ -1394,7 +1493,7 @@ void HttpFace::operatorRoutes()
         });
     });
 
-    server_->post("/ui/accounts", [this, operatorOnly](const http::Request& request) {
+    server.post("/ui/accounts", [this, operatorOnly](const http::Request& request) {
         return operatorOnly(request, [this](const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             const std::string action = body.value("action", std::string());
@@ -1411,13 +1510,16 @@ void HttpFace::operatorRoutes()
         });
     });
 
-    server_->get("/", [this](const http::Request& request) {
+    if (face == Face::eI2p) {
+        return;
+    }
+    server.get("/", [this, face](const http::Request& request) {
         http::Response response;
         response.contentType = "text/html; charset=utf-8";
-        response.body = assets_.file(signedIn(request) ? "index.html" : "login.html").body;
+        response.body = assets_.file(admitted(face, request) ? "index.html" : "login.html").body;
         return response;
     });
-    server_->get("/assets/{asset}", [this](const http::Request& request) {
+    server.get("/assets/{asset}", [this, face](const http::Request& request) {
         try {
             const WebAssets::File& file = assets_.file(request.captures.at(0));
             http::Response response;
@@ -1430,11 +1532,11 @@ void HttpFace::operatorRoutes()
     });
 }
 
-void HttpFace::accountRoutes()
+void HttpFace::accountRoutes(http::Server& server, const Face face)
 {
     using Handler = std::function<http::Response(Account&, const http::Request&)>;
-    const auto forAccount = [this](const http::Request& request, const Handler& handler) {
-        if (!signedIn(request)) {
+    const auto forAccount = [this, face](const http::Request& request, const Handler& handler) {
+        if (!admitted(face, request)) {
             return failure(401, "sign in first");
         }
         try {
@@ -1446,32 +1548,32 @@ void HttpFace::accountRoutes()
     };
     const std::string base = kAccountPath;
 
-    server_->get(base, [this, forAccount](const http::Request& request) {
+    server.get(base, [this, forAccount](const http::Request& request) {
         return forAccount(request, [this](Account& account, const http::Request&) {
             return http::jsonResponse(accountJson(account, runtime_.settings()));
         });
     });
 
-    server_->get(base + "/avatar", [forAccount](const http::Request& request) {
+    server.get(base + "/avatar", [forAccount](const http::Request& request) {
         return forAccount(request, [](Account& account, const http::Request&) {
             return avatarResponse(account);
         });
     });
 
-    server_->post(base + "/avatar", [forAccount](const http::Request& request) {
+    server.post(base + "/avatar", [forAccount](const http::Request& request) {
         return forAccount(request, [](Account& account, const http::Request& call) {
             return storeAvatar(account, call, {{"ok", true}});
         });
     });
 
-    server_->del(base + "/avatar", [forAccount](const http::Request& request) {
+    server.del(base + "/avatar", [forAccount](const http::Request& request) {
         return forAccount(request, [](Account& account, const http::Request&) {
             account.setAvatar({}, {});
             return http::jsonResponse({{"ok", true}});
         });
     });
 
-    server_->get(base + "/invite.svg", [forAccount](const http::Request& request) {
+    server.get(base + "/invite.svg", [forAccount](const http::Request& request) {
         return forAccount(request, [](Account& account, const http::Request&) {
             const std::string invite = account.running() ? account.inviteUri() : std::string();
             if (invite.empty()) {
@@ -1484,7 +1586,7 @@ void HttpFace::accountRoutes()
         });
     });
 
-    server_->post(base, [this, forAccount](const http::Request& request) {
+    server.post(base, [this, forAccount](const http::Request& request) {
         return forAccount(request, [this](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             const std::string action = body.value("action", std::string());
@@ -1532,8 +1634,8 @@ void HttpFace::accountRoutes()
         });
     });
 
-    server_->del(base, [this](const http::Request& request) {
-        if (!signedIn(request)) {
+    server.del(base, [this, face](const http::Request& request) {
+        if (!admitted(face, request)) {
             return failure(401, "sign in first");
         }
         try {
@@ -1544,7 +1646,7 @@ void HttpFace::accountRoutes()
         }
     });
 
-    server_->post(base + "/export", [forAccount](const http::Request& request) {
+    server.post(base + "/export", [forAccount](const http::Request& request) {
         return forAccount(request, [](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             const Bytes bundle = account.exportBundle(body.value("bundlePassphrase", std::string()));
@@ -1557,7 +1659,7 @@ void HttpFace::accountRoutes()
         });
     });
 
-    server_->post(base + "/tokens", [this, forAccount](const http::Request& request) {
+    server.post(base + "/tokens", [this, forAccount](const http::Request& request) {
         return forAccount(request, [this](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             const std::string name = body.value("name", std::string());
@@ -1570,7 +1672,7 @@ void HttpFace::accountRoutes()
         });
     });
 
-    server_->del(base + "/tokens/{segment}", [this, forAccount](const http::Request& request) {
+    server.del(base + "/tokens/{segment}", [this, forAccount](const http::Request& request) {
         return forAccount(request, [this](Account& account, const http::Request& call) {
             if (!runtime_.settings().revokeToken(account.id(), call.captures.at(1))) {
                 return failure(404, "no token by that name");
@@ -1579,7 +1681,7 @@ void HttpFace::accountRoutes()
         });
     });
 
-    server_->post(base + "/sign", [forAccount](const http::Request& request) {
+    server.post(base + "/sign", [forAccount](const http::Request& request) {
         return forAccount(request, [](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             const std::string challenge = body.value("challenge", std::string());
@@ -1594,13 +1696,13 @@ void HttpFace::accountRoutes()
         });
     });
 
-    server_->get(base + "/aliases", [forAccount](const http::Request& request) {
+    server.get(base + "/aliases", [forAccount](const http::Request& request) {
         return forAccount(request, [](Account& account, const http::Request&) {
             return http::jsonResponse(aliasesJson(account.aliases()));
         });
     });
 
-    server_->post(base + "/aliases", [forAccount](const http::Request& request) {
+    server.post(base + "/aliases", [forAccount](const http::Request& request) {
         return forAccount(request, [](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             if (body.value("check", false)) {
@@ -1618,7 +1720,7 @@ void HttpFace::accountRoutes()
     });
 
     for (const SharedRoute& shared : sharedRoutes()) {
-        addRoute(*server_, shared.verb, base + shared.tail,
+        addRoute(server, shared.verb, base + shared.tail,
             [forAccount, action = shared.action](const http::Request& request) {
                 return forAccount(request, [&action](Account& account, const http::Request& call) {
                     return action(account, call, kOperatorFirstCapture);
@@ -1626,10 +1728,10 @@ void HttpFace::accountRoutes()
             });
     }
 
-    server_->getAsync(base + "/events",
-        [this](const http::Request& request, http::Responder respond)
+    server.getAsync(base + "/events",
+        [this, face](const http::Request& request, http::Responder respond)
             -> std::optional<http::Response> {
-            if (!signedIn(request)) {
+            if (!admitted(face, request)) {
                 return failure(401, "sign in first");
             }
             std::shared_ptr<Account> account;

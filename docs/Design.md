@@ -10,11 +10,11 @@ and a web interface for the human who runs it.
 ## Many accounts, one router
 
 The daemon is shaped like the desktop client: one I2P router for the process,
-and as many accounts on it as the operator adds. One server side - mailbox,
+and as many accounts on it as the administrators add. One server side - mailbox,
 account node, facade - serves all of them, and each account still federates on
 a destination of its own, so the accounts here are no easier to tie together
 than accounts on any other server. An API token opens the one account it was
-issued for; the web interface is the operator's and sees every account.
+issued for; management is the administrators' and sees every account.
 
 ## Bot, group and seeder
 
@@ -116,7 +116,7 @@ this way.
 On a public server the account's serving destination is delegated: the user
 keeps the master key and hands the server a short-lived offline transient, so an
 operator who is not the user cannot become them. Inside one process the account,
-the mailbox and the operator are the same party, and the account's destination
+the mailbox and the administrators are the same party, and the account's destination
 is delegated all the same. The per-day blinded keys the delegation carries are
 what let the server publish the address as an **encrypted** leaseset without
 holding the master signing key, and the server refuses a delegation that has
@@ -175,22 +175,46 @@ at once.
 
 Authentication is a bearer token, issued in the web interface under a name and
 shown once. Whoever holds one holds the account, so the listener is on loopback
-unless the operator moves it deliberately.
+unless an administrator moves it deliberately.
 
-The web interface is the operator's, and the operator is a key: the interface shows a sign-in challenge, the operator signs it with their
-Bazarish identity, and the daemon checks the signature against the `operator`
-fingerprint in its config - the same sign-in-with-key the admin panel uses. A
-host with no operator in its config is unclaimed, and the first key to sign in
-claims it and is written there. There is one operator for every account and one
-sign-in for all of them. Account files carry no passphrase: the operator and
-the server of an account are the same party on the same disk, so every account
-opens by itself at start.
+The host is managed by its administrators, and an administrator is a key: the
+`admins` list in the config holds their fingerprints. A host with an empty list
+is unclaimed, and the first key to sign in to the web interface claims it.
+Every administrator manages every account. Account files carry no passphrase:
+the administrators and the server of an account are the same party on the same
+disk, so every account opens by itself at start.
+
+The management API is one set of routes under `/ui/`, served on two faces:
+
+| Face | Address | Who is let in |
+|---|---|---|
+| Web interface | `listen` in the config | a cookie session, opened by signing a challenge with an administrator's key |
+| Management address | a b33 destination, keys in `manage.keys` in the state directory | a request signed per call with an administrator's key (`X-Bazarish-Nonce` replay check) |
+
+The management address is published by the router the accounts use: the
+embedded one, or the one reached over SAM when the config says so. Its keys are
+made on the first start and never leave the host: a backup of the service
+carries neither them nor the local token.
+
+The desktop client reaches the host over the management address; a browser
+reaches the web interface. Both call the same routes and get the same answers.
+
+An administrator is added by invitation: `POST /ui/admins/invites` returns a
+link `https://bazari.sh/#bots?d=<management address>&i=<secret>` and its QR
+code. The secret works once and for ten minutes; the client that opens the link
+signs `POST /ui/admins/join` with its account key, and that key is added to the
+list. An administrator removes any other; nobody removes themselves.
+
+`bazarish-bot --config <path> --invite` asks the running daemon for an
+invitation through the web interface's listener, with the token in
+`manage.token` in the state directory, and prints the link and its QR code in
+the terminal.
 
 ## Aliases and signing in elsewhere
 
 An account here is a full identity, so it does what the desktop client does
 with one. The web interface signs a sign-in-with-key challenge with the
-account's own key, which is how the operator buys and renews an alias for a bot
+account's own key, which is how an administrator buys and renews an alias for a bot
 in the alias registry, or signs in as that bot to anything else that speaks the
 same sign-in. The key never leaves the daemon: the challenge comes in, the
 signature goes out. The API has no such route, because a token is for one

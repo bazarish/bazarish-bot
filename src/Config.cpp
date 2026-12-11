@@ -36,7 +36,11 @@ Config readConfig(const std::filesystem::path& path)
     }
 
     config.logLevel = view.text("logLevel", kDefaultLogLevel);
-    config.operatorFingerprint = view.text("operator");
+    if (view.has("admins")) {
+        config.admins = view.list("admins");
+    } else if (!view.text("operator").empty()) {
+        config.admins = {view.text("operator")};
+    }
     config.consumer.name = view.text("consumer.name", kDefaultConsumerName);
     config.consumer.place = view.list("consumer.place");
     if (config.consumer.place.empty()) {

@@ -3,6 +3,10 @@
 
 #include <Health.hpp>
 
+#include <stdexcept>
+
+#include <unistd.h>
+
 namespace bazarish::bot {
 
 namespace fs = std::filesystem;
@@ -10,12 +14,18 @@ namespace fs = std::filesystem;
 MemoryUse memoryUse()
 {
     const health::MemoryUsage usage = health::processMemoryUsage();
-    return MemoryUse{usage.current, usage.peak};
+    const long pages = ::sysconf(_SC_PHYS_PAGES);
+    const long pageBytes = ::sysconf(_SC_PAGE_SIZE);
+    if (pages <= 0 || pageBytes <= 0) {
+        throw std::runtime_error("the host does not say how much memory it has");
+    }
+    return MemoryUse{usage.current, usage.peak, static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(pageBytes)};
 }
 
 DiskUse diskUse(const fs::path& stateDir)
 {
-    return DiskUse{health::treeBytes(stateDir), fs::space(stateDir).available};
+    const fs::space_info space = fs::space(stateDir);
+    return DiskUse{health::treeBytes(stateDir), space.available, space.capacity};
 }
 
 }  // namespace bazarish::bot

@@ -4,14 +4,14 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+Type=notify
 User=bazarish
 Group=bazarish
 ExecStart=/usr/lib/bazarish-bot/bazarish-bot --config /etc/bazarish/bot.json
 Restart=on-failure
 RestartSec=5
 
-# The daemon writes its state and, once, the operator it was claimed by into its config.
+# The daemon writes its state and its admins into its config.
 StateDirectory=bazarish
 ProtectSystem=strict
 ProtectHome=true

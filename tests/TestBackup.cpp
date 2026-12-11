@@ -1,5 +1,6 @@
 // Bazarish project (c) 2026
 #include "Backup.hpp"
+#include "HostFiles.hpp"
 #include "TestUtil.hpp"
 #include <bazarish/Zip.hpp>
 
@@ -52,6 +53,7 @@ try {
     write(from / "i2p" / "netDb" / "r1" / "routerInfo.dat", "a router record", open);
     write(from / "server" / "node" / "node.json", "node settings", open);
     write(from / kRestoreUpload, "an upload in progress", secret);
+    write(from / bazarish::bot::kManageKeysFile, "the old host's address", secret);
     write(config, "{\"operator\": \"me\"}", secret);
 
     const Bytes archive = exportBackup(from, config, "0.0.1", 1780000000);
@@ -59,6 +61,7 @@ try {
     bool sawConfig = false;
     for (const ZipEntry& entry : unzipStored(archive)) {
         CHECK(entry.name.find(kRestoreUpload) == std::string::npos);
+        CHECK(entry.name.find(bazarish::bot::kManageKeysFile) == std::string::npos);
         sawConfig = sawConfig || entry.name == "config/bot.json";
     }
     CHECK(sawConfig);
@@ -66,7 +69,11 @@ try {
     write(to / "settings.json", "{\"other\": true}", secret);
     write(to / "stale" / "left.db", "from before", secret);
     write(to / kRestoreUpload, "kept", secret);
+    write(to / bazarish::bot::kManageKeysFile, "this host's address", secret);
+    write(to / bazarish::bot::kLocalTokenFile, "this host's token", secret);
     restoreBackup(archive, to);
+    CHECK(read(to / bazarish::bot::kManageKeysFile) == "this host's address");
+    CHECK(read(to / bazarish::bot::kLocalTokenFile) == "this host's token");
     CHECK(read(to / "settings.json") == "{\"accounts\": {}}");
     CHECK(read(to / "accounts" / "a.key") == std::string("\0key\xff", 5));
     CHECK(!fs::exists(to / "i2p"));

@@ -28,7 +28,9 @@ add_library(bazarish_bot_lib STATIC
     src/Backup.cpp
     src/Config.cpp
     src/HttpFace.cpp
-    src/OperatorAuth.cpp
+    src/Admins.cpp
+    src/ManageFront.cpp
+    src/QrText.cpp
     src/Runtime.cpp
     src/Database.cpp
     src/FileRules.cpp
@@ -76,7 +78,7 @@ endfunction()
 
 bazarish_bot_add_test(TestConfig)
 target_compile_definitions(TestConfig PRIVATE BAZARISH_BOT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-bazarish_bot_add_test(TestOperatorAuth)
+bazarish_bot_add_test(TestAdmins)
 bazarish_bot_add_test(TestSettings)
 bazarish_bot_add_test(TestBotAccount)
 bazarish_bot_add_test(TestTranscript)

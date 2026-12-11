@@ -44,7 +44,7 @@ try {
         CHECK(config.listenPort == 9000);
         CHECK(config.logLevel == "debug");
         CHECK(config.path == path);
-        CHECK(config.operatorFingerprint == "operatorfingerprint");
+        CHECK(config.admins == std::vector<std::string>{"operatorfingerprint"});
         CHECK(config.consumer.name == "Weather bots");
         CHECK(config.consumer.place == std::vector<std::string>{"https://bots.example"});
         CHECK(config.consumer.role == "Owner");
@@ -58,10 +58,19 @@ try {
         CHECK(config.listenHost == "127.0.0.1");
         CHECK(config.listenPort == 8450);
         CHECK(config.logLevel == "info");
-        CHECK(config.operatorFingerprint.empty());
+        CHECK(config.admins.empty());
         CHECK(config.consumer.name == "Bazarish bot");
         CHECK(config.consumer.place == std::vector<std::string>{"http://127.0.0.1:8450"});
         CHECK(config.consumer.role == "Operator");
+    }
+
+    {
+        const fs::path path = write(scratch, "admins.json", R"({
+            "state": "/tmp/bz",
+            "operator": "old",
+            "admins": ["first", "second"]
+        })");
+        CHECK(readConfig(path).admins == (std::vector<std::string>{"first", "second"}));
     }
 
     {
@@ -81,7 +90,7 @@ try {
         const auto shipped = readConfig(fs::path(BAZARISH_BOT_SOURCE_DIR) / "config.example.json");
         CHECK(shipped.stateDir == "/var/lib/bazarish/bot");
         CHECK(shipped.listenPort == 8450);
-        CHECK(shipped.operatorFingerprint.empty());
+        CHECK(shipped.admins.empty());
     }
 
     CHECK_THROWS(readConfig(scratch.path() / "missing.json"));

@@ -1711,13 +1711,74 @@ function transportCard(settings) {
     return transport;
 }
 
-function operatorCard(settings) {
-    const operator = node("article", "panel-box");
-    operator.append(node("p", "block-title", t("Administrator")));
-    operator.append(node("p", "hint",
-        t("The administrator fingerprint can be changed only in the configuration file, in the operator field")));
-    operator.append(facts([[t("Fingerprint"), settings.operator]]));
-    return operator;
+function adminsCard(settings) {
+    const box = node("article", "panel-box");
+    box.append(node("p", "block-title", t("Administrators")));
+    box.append(facts([[t("Management address"), settings.manageAddress]]));
+    const list = node("ul", "facts");
+    const said = node("p", "hint");
+    const draw = async () => {
+        said.textContent = "";
+        let answer = null;
+        try {
+            answer = await call("GET", "/ui/admins");
+        } catch (error) {
+            showError(said, error);
+            return;
+        }
+        list.replaceChildren();
+        for (const fingerprint of answer.admins) {
+            const row = node("li");
+            const held = node("b");
+            held.append(node("span", "fact-value",
+                fingerprint === answer.you ? t("%1 (you)", fingerprint) : fingerprint));
+            row.append(held);
+            if (fingerprint !== answer.you) {
+                const drop = node("button", "btn btn-quiet btn-danger", t("Remove"));
+                drop.type = "button";
+                drop.onclick = async () => {
+                    if (!confirm(t("Remove this administrator?"))) {
+                        return;
+                    }
+                    try {
+                        await call("DELETE", "/ui/admins/" + encodeURIComponent(fingerprint));
+                        await draw();
+                    } catch (error) {
+                        showError(said, error);
+                    }
+                };
+                row.append(drop);
+            }
+            list.append(row);
+        }
+    };
+    box.append(list);
+
+    const invited = node("div");
+    const footer = node("p", "form-footer");
+    const invite = node("button", "btn", t("Invite an administrator"));
+    invite.type = "button";
+    invite.onclick = async () => {
+        said.textContent = "";
+        try {
+            const made = await call("POST", "/ui/admins/invites", {});
+            const minutes = Math.round((made.expiresAt * 1000 - Date.now()) / kMsPerMinute);
+            invited.replaceChildren(
+                node("p", "hint", t("The link works once, for %1 min", minutes)),
+                node("pre", "copy", made.link));
+            const qr = node("button", "btn btn-quiet btn-copy", t("QR code"));
+            qr.type = "button";
+            qr.onclick = () => showQr("data:image/svg+xml;charset=utf-8," + encodeURIComponent(made.qr));
+            invited.append(qr);
+            decorateCopies(invited);
+        } catch (error) {
+            showError(said, error);
+        }
+    };
+    footer.append(invite);
+    box.append(footer, invited, said);
+    draw();
+    return box;
 }
 
 function transitLine(settings) {
@@ -2399,12 +2460,14 @@ async function viewSystem() {
         [t("Uptime"), uptimeText(system.uptimeSeconds)],
         [t("Memory now / peak"),
             bytesText(system.memory.residentBytes) + " / " + bytesText(system.memory.peakBytes)],
+        [t("Memory on the server"), bytesText(system.memory.totalBytes)],
         [t("Used on disk"), t("%1 (%2 free)", bytesText(system.disk.stateBytes),
             bytesText(system.disk.freeBytes))],
+        [t("Disk on the server"), bytesText(system.disk.totalBytes)],
     ], false));
     view.append(service);
 
-    view.append(transportCard(settings), operatorCard(settings), systemRestartCard(),
+    view.append(transportCard(settings), adminsCard(settings), systemRestartCard(),
         systemBackupCard());
     return view;
 }
@@ -2472,7 +2535,7 @@ function systemBackupCard() {
     archive.accept = ".zip";
     box.append(node("label", "field-label", t("Archive to import")), archive);
     box.append(node("p", "notice is-warning",
-        t("Importing replaces all service data except the administrator fingerprint")));
+        t("Importing replaces all service data except the administrators and the management address")));
     const state = node("p", "hint");
     const importFooter = node("p", "form-footer");
     const restore = node("button", "btn btn-danger", t("Import"));
