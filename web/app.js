@@ -24,6 +24,8 @@ const kEventWaitSeconds = 45;
 const kRetryMs = 3000;
 const kSaidShownMs = 1600;
 const kAliasSigil = "!";
+// i2pd serves its HTTP proxy here by default.
+const kI2pHttpProxy = "http://127.0.0.1:4444";
 const kKinds = [
     ["bot", N_("Bot")],
     ["group", N_("Group")],
@@ -1164,6 +1166,44 @@ async function viewApi() {
     issue.append(footer, shown, failure);
     view.append(issue);
 
+    const access = node("article", "panel-box");
+    access.append(node("p", "block-title", t("Access")));
+    access.append(node("label", "field-label", t("Locally, always on")));
+    access.append(node("pre", "copy", "http://" + location.host));
+    access.append(node("label", "field-label", t("Over I2P")));
+    const accessFailure = node("p", "hint");
+    const accessFooter = node("p", "form-footer");
+    if (account.apiAddress) {
+        access.append(node("pre", "copy", account.apiAddress));
+        const remove = node("button", "btn btn-danger", t("Remove the I2P address"));
+        remove.onclick = async () => {
+            if (!window.confirm(t("The address stops answering for good. Continue?"))) {
+                return;
+            }
+            try {
+                await call("DELETE", base() + "/api-address");
+                await render();
+            } catch (error) {
+                showError(accessFailure, error);
+            }
+        };
+        accessFooter.append(remove);
+    } else {
+        access.append(node("p", "hint", t("The API can also answer on an I2P address of this account, through the router of this host")));
+        const add = node("button", "btn", t("Add an I2P address"));
+        add.onclick = async () => {
+            try {
+                await call("POST", base() + "/api-address");
+                await render();
+            } catch (error) {
+                showError(accessFailure, error);
+            }
+        };
+        accessFooter.append(add);
+    }
+    access.append(accessFooter, accessFailure);
+    view.append(access);
+
     const how = node("article", "panel-box");
     const howTitle = node("p", "block-title");
     howTitle.append(linkedText(t("Example request, more in the [documentation]"), botApiDocs()));
@@ -1171,6 +1211,12 @@ async function viewApi() {
     const example = account.kind === "group" ? "/v1/group" : "/v1/events?since=0\\&wait=60";
     how.append(node("pre", "copy",
         "curl -s http://" + location.host + example + " \\\n  -H \"Authorization: Bearer $TOKEN\""));
+    if (account.apiAddress) {
+        how.append(node("p", "hint", t("Over I2P, through the HTTP proxy of an I2P router:")));
+        how.append(node("pre", "copy",
+            "curl -s -x " + kI2pHttpProxy + " http://" + account.apiAddress + example
+                + " \\\n  -H \"Authorization: Bearer $TOKEN\""));
+    }
     view.append(how);
 
     const issued = node("section", "stack-section");

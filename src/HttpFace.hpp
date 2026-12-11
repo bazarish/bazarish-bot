@@ -2,7 +2,7 @@
 #pragma once
 
 #include "Admins.hpp"
-#include "ManageFront.hpp"
+#include "I2pFront.hpp"
 #include "Runtime.hpp"
 
 #include <bazarish/HttpServer.hpp>
@@ -12,6 +12,7 @@
 #include <atomic>
 #include <functional>
 #include <list>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -35,7 +36,15 @@ public:
 private:
     enum class Face { eBrowser, eI2p };
 
-    void apiRoutes();
+    struct ApiFront {
+        std::unique_ptr<http::Server> server;
+        std::unique_ptr<I2pFront> front;
+    };
+
+    void apiRoutes(http::Server& server, const std::string& onlyAccount);
+    void openApiFront(const std::string& account, const i2p::Keys& keys);
+    void closeApiFront(const std::string& account);
+    std::string apiAddressOf(const std::string& account);
     void operatorRoutes(http::Server& server, Face face);
     void accountRoutes(http::Server& server, Face face);
     std::shared_ptr<Account> accountForToken(const http::Request& request) const;
@@ -55,7 +64,10 @@ private:
     service::PortalSession sessions_;
     std::unique_ptr<http::Server> server_;
     std::unique_ptr<http::Server> manageServer_;
-    std::unique_ptr<ManageFront> front_;
+    std::unique_ptr<I2pFront> front_;
+    std::mutex apiAddressMutex_;
+    std::mutex apiFrontsMutex_;
+    std::map<std::string, ApiFront> apiFronts_;
     auth::ReplayCache replay_;
     std::string localToken_;
     int managePort_ = 0;

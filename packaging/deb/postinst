@@ -21,5 +21,11 @@ if [ "$1" = "configure" ]; then
         systemctl daemon-reload
         systemctl enable bazarish-bot.service >/dev/null
         systemctl restart bazarish-bot.service
+        if [ -z "$2" ]; then
+            if ! /usr/lib/bazarish-bot/bazarish-bot --config /etc/bazarish/bot.json --invite; then
+                echo "bazarish-bot: no invitation yet; make one with" \
+                    "bazarish-bot --config /etc/bazarish/bot.json --invite" >&2
+            fi
+        fi
     fi
 fi

@@ -4,8 +4,6 @@
 # <package>: a URL or path of the bazarish-bot .deb; {arch} in it becomes this host's architecture.
 set -eu
 
-readonly kConfig=/etc/bazarish/bot.json
-readonly kProgram=/usr/lib/bazarish-bot/bazarish-bot
 
 fail() {
     printf 'bazarish-bot: %s\n' "$1" >&2
@@ -39,7 +37,6 @@ esac
 chmod 0644 "$deb"
 
 printf 'Installing %s...\n' "$(dpkg-deb -f "$deb" Package) $(dpkg-deb -f "$deb" Version)"
-DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$deb" >/dev/null
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$deb"
 
 systemctl is-active --quiet bazarish-bot.service || fail "the service did not start: journalctl -u bazarish-bot"
-"$kProgram" --config "$kConfig" --invite

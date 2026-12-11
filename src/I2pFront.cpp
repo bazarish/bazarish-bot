@@ -1,5 +1,5 @@
 // Bazarish project (c) 2026
-#include "ManageFront.hpp"
+#include "I2pFront.hpp"
 
 #include <Relay.hpp>
 
@@ -42,7 +42,7 @@ int connectLocal(const int port)
 
 }  // namespace
 
-i2p::Keys ManageFront::keysAt(const std::filesystem::path& keysFile)
+i2p::Keys I2pFront::keysAt(const std::filesystem::path& keysFile)
 {
     if (std::filesystem::exists(keysFile)) {
         return i2p::Keys::fromBlob(readFileBytes(keysFile));
@@ -50,36 +50,36 @@ i2p::Keys ManageFront::keysAt(const std::filesystem::path& keysFile)
     i2p::Keys made = i2p::Keys::generate();
     const Bytes blob = made.blob();
     writePrivateFile(keysFile, std::string(blob.begin(), blob.end()));
-    log::info("made the keys of the management address in {}", keysFile.string());
+    log::info("made the keys of an I2P address in {}", keysFile.string());
     return made;
 }
 
-ManageFront::ManageFront(i2p::Router& router, const std::filesystem::path& keysFile, const i2p::Privacy privacy,
-    const int localPort)
-    : localPort_(localPort)
+I2pFront::I2pFront(i2p::Router& router, const i2p::Keys& keys, const i2p::Privacy privacy,
+    const std::string& label, const int localPort)
+    : label_(label)
+    , localPort_(localPort)
 {
-    const i2p::Keys keys = keysAt(keysFile);
     address_ = i2p::routingHost(keys.publicBase64());
     i2p::EndpointConfig config;
     config.keys = keys;
     config.privacy = privacy;
-    config.label = "manage";
+    config.label = label;
     endpoint_ = router.createEndpoint(config);
     acceptThread_ = std::thread([this]() { acceptLoop(); });
-    log::info("management over I2P at {}", address_);
+    log::info("{} over I2P at {}", label_, address_);
 }
 
-ManageFront::~ManageFront()
+I2pFront::~I2pFront()
 {
     stop();
 }
 
-bool ManageFront::ready() const
+bool I2pFront::ready() const
 {
     return endpoint_ && endpoint_->ready();
 }
 
-void ManageFront::stop()
+void I2pFront::stop()
 {
     running_ = false;
     if (endpoint_) {
@@ -92,7 +92,7 @@ void ManageFront::stop()
     endpoint_.reset();
 }
 
-std::size_t ManageFront::reapRelays(const bool all)
+std::size_t I2pFront::reapRelays(const bool all)
 {
     std::list<Relay> done;
     std::size_t left = 0;
@@ -114,13 +114,13 @@ std::size_t ManageFront::reapRelays(const bool all)
         }
         gone.thread.join();
         if (::close(gone.fd) != 0) {
-            log::warn("management front: closing a relay's socket failed");
+            log::warn("{} front: closing a relay's socket failed", label_);
         }
     }
     return left;
 }
 
-void ManageFront::acceptLoop()
+void I2pFront::acceptLoop()
 {
     while (running_) {
         std::string peer;
@@ -129,7 +129,7 @@ void ManageFront::acceptLoop()
             stream = endpoint_->accept(peer, std::chrono::seconds(kAcceptTimeoutSeconds));
         } catch (const std::exception& error) {
             if (running_) {
-                log::error("the management address takes no more streams: {}", error.what());
+                log::error("the {} address takes no more streams: {}", label_, error.what());
             }
             return;
         }
@@ -137,13 +137,13 @@ void ManageFront::acceptLoop()
             continue;
         }
         if (reapRelays(false) >= kMaxRelaysInFlight) {
-            log::warn("management front: {} relays already in flight; refusing one", kMaxRelaysInFlight);
+            log::warn("{} front: {} relays already in flight; refusing one", label_, kMaxRelaysInFlight);
             stream->close();
             continue;
         }
         const int fd = connectLocal(localPort_);
         if (fd < 0) {
-            log::warn("management front: the loopback listener refused the relay");
+            log::warn("{} front: the loopback listener refused the relay", label_);
             stream->close();
             continue;
         }

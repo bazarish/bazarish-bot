@@ -21,6 +21,20 @@ different errors:
 {"error": "this token does not open the API"}
 ```
 
+The API answers on the `listen` address of the config. An account can also be
+given an I2P address of its own in the account's API section; the same routes
+answer there, for that account's tokens only. A client with an I2P router reaches
+it through the router's HTTP proxy:
+
+```
+curl -s -x http://127.0.0.1:4444 http://<address>.b32.i2p/v1/status \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+The management routes behind it are `POST` and `DELETE`
+`/ui/accounts/<id>/api-address`; `GET /ui/accounts/<id>` names the address in
+`apiAddress`, empty while there is none.
+
 While the account is closed or still coming up, every route but `/v1/status`
 answers `503` with the status in it: `{"error": "the account is not open: starting"}`.
 The status is `starting`, `running`, `closed` or `failed: <reason>`.

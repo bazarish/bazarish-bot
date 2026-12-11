@@ -128,7 +128,7 @@ void Settings::load()
         }
         accounts_[account] = {entry.value("fingerprint", std::string()), *kind,
             entry.at("acceptsContacts").get<bool>(), entry.at("enabled").get<bool>(),
-            entry.at("history").get<bool>()};
+            entry.at("history").get<bool>(), entry.value("apiKeys", std::string())};
     }
 }
 
@@ -145,6 +145,9 @@ void Settings::save() const
             = {{"fingerprint", entry.fingerprint}, {"kind", accountKindName(entry.kind)},
                 {"acceptsContacts", entry.acceptsContacts}, {"enabled", entry.enabled},
                 {"history", entry.keepsHistory}};
+        if (!entry.apiKeys.empty()) {
+            accounts[account]["apiKeys"] = entry.apiKeys;
+        }
     }
     const nlohmann::json document = {
         {"transport", transportName(transport_)},
@@ -363,6 +366,24 @@ void Settings::setKeepsHistory(const std::string& account, const bool keeps)
         throw std::runtime_error("settings: no account " + account);
     }
     found->second.keepsHistory = keeps;
+    save();
+}
+
+std::string Settings::apiKeys(const std::string& account) const
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = accounts_.find(account);
+    return found == accounts_.end() ? std::string() : found->second.apiKeys;
+}
+
+void Settings::setApiKeys(const std::string& account, const std::string& keys)
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = accounts_.find(account);
+    if (found == accounts_.end()) {
+        throw std::runtime_error("settings: no account " + account);
+    }
+    found->second.apiKeys = keys;
     save();
 }
 

@@ -1,6 +1,14 @@
 // Bazarish project (c) 2026
 window.bazarishMessages = {
     "ar": {
+        "Access": "الوصول",
+        "Locally, always on": "محليًا، مفعّل دائمًا",
+        "Over I2P": "عبر I2P",
+        "Remove the I2P address": "إزالة عنوان I2P",
+        "The address stops answering for good. Continue?": "سيتوقف العنوان عن الاستجابة نهائيًا. هل تريد المتابعة؟",
+        "The API can also answer on an I2P address of this account, through the router of this host": "يمكن لواجهة API أن تستجيب أيضًا على عنوان I2P لهذا الحساب، عبر موجّه هذا الخادم",
+        "Add an I2P address": "إضافة عنوان I2P",
+        "Over I2P, through the HTTP proxy of an I2P router:": "عبر I2P، من خلال وكيل HTTP لموجّه I2P:",
         "Management address": "عنوان الإدارة",
         "%1 (you)": "⁦%1⁩ (أنت)",
         "Remove this administrator?": "إزالة هذا المشرف؟",
@@ -293,6 +301,14 @@ window.bazarishMessages = {
         "Users": "المستخدمون"
     },
     "es": {
+        "Access": "Acceso",
+        "Locally, always on": "Localmente, siempre activo",
+        "Over I2P": "Por I2P",
+        "Remove the I2P address": "Eliminar la dirección I2P",
+        "The address stops answering for good. Continue?": "La dirección dejará de responder para siempre. ¿Continuar?",
+        "The API can also answer on an I2P address of this account, through the router of this host": "La API también puede responder en una dirección I2P de esta cuenta, a través del router de este servidor",
+        "Add an I2P address": "Añadir una dirección I2P",
+        "Over I2P, through the HTTP proxy of an I2P router:": "Por I2P, a través del proxy HTTP de un router I2P:",
         "Management address": "Dirección de gestión",
         "%1 (you)": "%1 (usted)",
         "Remove this administrator?": "¿Quitar a este administrador?",
@@ -585,6 +601,14 @@ window.bazarishMessages = {
         "Users": "Usuarios"
     },
     "ru": {
+        "Access": "Доступ",
+        "Locally, always on": "Локально, всегда включён",
+        "Over I2P": "Через I2P",
+        "Remove the I2P address": "Удалить адрес I2P",
+        "The address stops answering for good. Continue?": "Адрес перестанет отвечать навсегда. Продолжить?",
+        "The API can also answer on an I2P address of this account, through the router of this host": "API может отвечать и на I2P-адресе этого аккаунта, через роутер этого сервера",
+        "Add an I2P address": "Добавить адрес I2P",
+        "Over I2P, through the HTTP proxy of an I2P router:": "По I2P через HTTP-прокси роутера I2P:",
         "Management address": "Адрес управления",
         "%1 (you)": "%1 (вы)",
         "Remove this administrator?": "Удалить этого администратора?",
@@ -877,6 +901,14 @@ window.bazarishMessages = {
         "Users": "Пользователи"
     },
     "zh": {
+        "Access": "访问",
+        "Locally, always on": "本地，始终开启",
+        "Over I2P": "通过 I2P",
+        "Remove the I2P address": "删除 I2P 地址",
+        "The address stops answering for good. Continue?": "该地址将永久停止响应。继续吗？",
+        "The API can also answer on an I2P address of this account, through the router of this host": "API 也可以在此账户的 I2P 地址上响应，经由此服务器的路由器",
+        "Add an I2P address": "添加 I2P 地址",
+        "Over I2P, through the HTTP proxy of an I2P router:": "通过 I2P，经由 I2P 路由器的 HTTP 代理：",
         "Management address": "管理地址",
         "%1 (you)": "%1（你）",
         "Remove this administrator?": "移除此管理员？",

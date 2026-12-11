@@ -14,14 +14,15 @@
 
 namespace bazarish::bot {
 
-// The admins' way in from outside: one destination of the host's own, streams relayed to a loopback listener.
-class ManageFront {
+// One destination whose streams are relayed to a loopback listener.
+class I2pFront {
 public:
-    ManageFront(i2p::Router& router, const std::filesystem::path& keysFile, i2p::Privacy privacy, int localPort);
-    ~ManageFront();
+    I2pFront(i2p::Router& router, const i2p::Keys& keys, i2p::Privacy privacy, const std::string& label,
+        int localPort);
+    ~I2pFront();
 
-    ManageFront(const ManageFront&) = delete;
-    ManageFront& operator=(const ManageFront&) = delete;
+    I2pFront(const I2pFront&) = delete;
+    I2pFront& operator=(const I2pFront&) = delete;
 
     std::string address() const { return address_; }
     bool ready() const;
@@ -40,6 +41,7 @@ private:
     void acceptLoop();
     std::size_t reapRelays(bool all);
 
+    const std::string label_;
     const int localPort_;
     std::shared_ptr<i2p::Endpoint> endpoint_;
     std::string address_;

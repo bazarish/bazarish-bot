@@ -55,6 +55,8 @@ public:
     void setEnabled(const std::string& account, bool enabled);
     bool keepsHistory(const std::string& account) const;
     void setKeepsHistory(const std::string& account, bool keeps);
+    std::string apiKeys(const std::string& account) const;
+    void setApiKeys(const std::string& account, const std::string& keys);
     void forgetAccount(const std::string& account);
 
 private:
@@ -75,6 +77,7 @@ private:
         bool acceptsContacts = false;
         bool enabled = true;
         bool keepsHistory = true;
+        std::string apiKeys;
     };
     std::map<std::string, AccountEntry> accounts_;
 };

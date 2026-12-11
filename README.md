@@ -33,22 +33,23 @@ daemon is built on lives in `common-cpp` and is shared with the desktop client
 ## Installing
 
 Debian 13 is the platform this is built and tested on, and the only one it is
-offered for. Every release carries a package for amd64 and arm64.
-`packaging/install.sh` installs it and prints an administrator invitation:
+offered for. Every release carries a package for amd64 and arm64, in the
+Bazarish package repository:
+
+```
+curl -fsSL https://bazarish.org/deb/setup.sh | sudo bash && sudo apt install bazarish-bot
+```
+
+`packaging/install.sh` installs a package from a URL or a path instead:
 
 ```
 curl -fsSL <install.sh URL> | sudo sh -s -- <package URL or path, {arch} for the architecture>
 ```
 
-The package alone installs with
-
-```
-apt install ./bazarish-bot_<version>_<arch>.deb
-```
-
 The package owns the program and its unit and nothing else. On first install it
-writes `/etc/bazarish/bot.json` from the template and creates the `bazarish`
-user; an upgrade replaces the program, keeps the config and the state in
+writes `/etc/bazarish/bot.json` from the template, creates the `bazarish` user,
+starts the service and prints an administrator invitation: a link and its QR
+code; an upgrade replaces the program, keeps the config and the state in
 `/var/lib/bazarish`, and restarts the service, starting it if it was stopped.
 
 To build it yourself:

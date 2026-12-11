@@ -95,7 +95,18 @@ try {
         CHECK(!settings.tokenFor(secret));
         CHECK(settings.tokens(first).size() == 1);
 
+        CHECK(settings.apiKeys(first).empty());
+        CHECK_THROWS(settings.setApiKeys("unknown", "keys"));
+        settings.setApiKeys(second, "second-keys");
+        CHECK(settings.apiKeys(second) == "second-keys");
+        CHECK(Settings(file).apiKeys(second) == "second-keys");
+        settings.setApiKeys(second, std::string());
+        CHECK(Settings(file).apiKeys(second).empty());
+        settings.setApiKeys(second, "second-keys");
+
         settings.forgetAccount(second);
+        CHECK(settings.apiKeys(second).empty());
+        CHECK(Settings(file).apiKeys(second).empty());
         CHECK(!settings.tokenFor(other.secret));
         CHECK(settings.kind(second) == Settings::AccountKind::eBot);
         CHECK(settings.fingerprintOf(second).empty());

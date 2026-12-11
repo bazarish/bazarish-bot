@@ -29,7 +29,7 @@ add_library(bazarish_bot_lib STATIC
     src/Config.cpp
     src/HttpFace.cpp
     src/Admins.cpp
-    src/ManageFront.cpp
+    src/I2pFront.cpp
     src/QrText.cpp
     src/Runtime.cpp
     src/Database.cpp

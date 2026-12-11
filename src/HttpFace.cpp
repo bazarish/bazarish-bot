@@ -5,7 +5,7 @@
 #include "KeyboardRules.hpp"
 #include "PictureRules.hpp"
 #include "SystemInfo.hpp"
-#include "ManageFront.hpp"
+#include "I2pFront.hpp"
 #include "HostFiles.hpp"
 
 #include <BuildVersion.hpp>
@@ -548,6 +548,8 @@ void addRoute(http::Server& server, const Verb verb, const std::string& path, ht
 }
 
 constexpr char kApiPrefix[] = "/v1";
+constexpr char kManageLabel[] = "management";
+constexpr char kApiLabel[] = "account API";
 constexpr std::size_t kApiFirstCapture = 0;
 constexpr std::size_t kOperatorFirstCapture = 1;
 
@@ -883,16 +885,22 @@ int HttpFace::start()
         throw std::runtime_error("cannot open the loopback listener behind the management address");
     }
     const fs::path stateDir = runtime_.config().stateDir;
-    front_ = std::make_unique<ManageFront>(runtime_.sharedRouter(), stateDir / kManageKeysFile,
-        runtime_.settings().privacy(), innerPort);
+    front_ = std::make_unique<I2pFront>(runtime_.sharedRouter(), I2pFront::keysAt(stateDir / kManageKeysFile),
+        runtime_.settings().privacy(), kManageLabel, innerPort);
     localToken_ = toHex(randomBytes(kLocalTokenBytes));
     writePrivateFile(stateDir / kLocalTokenFile, localToken_);
 
-    apiRoutes();
+    apiRoutes(*server_, std::string());
     operatorRoutes(*server_, Face::eBrowser);
     accountRoutes(*server_, Face::eBrowser);
     operatorRoutes(*manageServer_, Face::eI2p);
     accountRoutes(*manageServer_, Face::eI2p);
+    for (const Runtime::Summary& summary : runtime_.accounts()) {
+        const std::string keys = runtime_.settings().apiKeys(summary.id);
+        if (!keys.empty()) {
+            openApiFront(summary.id, i2p::Keys::fromBlob(fromBase64(keys)));
+        }
+    }
     const int bound = server_->start();
     if (bound == 0) {
         throw std::runtime_error("cannot answer on " + options.host + ":"
@@ -901,8 +909,58 @@ int HttpFace::start()
     return bound;
 }
 
+void HttpFace::openApiFront(const std::string& account, const i2p::Keys& keys)
+{
+    http::Server::Options inner;
+    inner.port = 0;
+    ApiFront opened;
+    opened.server = std::make_unique<http::Server>(inner);
+    apiRoutes(*opened.server, account);
+    const int innerPort = opened.server->start();
+    if (innerPort == 0) {
+        throw std::runtime_error("cannot open the loopback listener behind the API address");
+    }
+    opened.front = std::make_unique<I2pFront>(runtime_.sharedRouter(), keys, runtime_.settings().privacy(),
+        kApiLabel, innerPort);
+    const std::lock_guard<std::mutex> lock(apiFrontsMutex_);
+    apiFronts_[account] = std::move(opened);
+}
+
+void HttpFace::closeApiFront(const std::string& account)
+{
+    ApiFront closing;
+    {
+        const std::lock_guard<std::mutex> lock(apiFrontsMutex_);
+        const auto found = apiFronts_.find(account);
+        if (found == apiFronts_.end()) {
+            return;
+        }
+        closing = std::move(found->second);
+        apiFronts_.erase(found);
+    }
+    closing.front->stop();
+    closing.server->stop();
+}
+
+std::string HttpFace::apiAddressOf(const std::string& account)
+{
+    const std::lock_guard<std::mutex> lock(apiFrontsMutex_);
+    const auto found = apiFronts_.find(account);
+    return found == apiFronts_.end() ? std::string() : found->second.front->address();
+}
+
 void HttpFace::stop()
 {
+    std::vector<std::string> open;
+    {
+        const std::lock_guard<std::mutex> lock(apiFrontsMutex_);
+        for (const auto& [account, front] : apiFronts_) {
+            open.push_back(account);
+        }
+    }
+    for (const std::string& account : open) {
+        closeApiFront(account);
+    }
     if (front_) {
         front_->stop();
         front_.reset();
@@ -917,11 +975,18 @@ void HttpFace::stop()
     }
 }
 
-void HttpFace::apiRoutes()
+void HttpFace::apiRoutes(http::Server& server, const std::string& onlyAccount)
 {
     using Handler = std::function<http::Response(Account&, const http::Request&)>;
-    const auto guarded = [this](const http::Request& request, const Handler& handler) {
-        const std::shared_ptr<Account> account = accountForToken(request);
+    const auto holder = [this, onlyAccount](const http::Request& request) {
+        std::shared_ptr<Account> account = accountForToken(request);
+        if (account != nullptr && !onlyAccount.empty() && account->id() != onlyAccount) {
+            return std::shared_ptr<Account>();
+        }
+        return account;
+    };
+    const auto guarded = [holder](const http::Request& request, const Handler& handler) {
+        const std::shared_ptr<Account> account = holder(request);
         if (account == nullptr) {
             return tokenRefused(request);
         }
@@ -961,13 +1026,13 @@ void HttpFace::apiRoutes()
         });
     };
 
-    server_->get(kStatusPath, [guarded, statusOf](const http::Request& request) {
+    server.get(kStatusPath, [guarded, statusOf](const http::Request& request) {
         return guarded(request, [statusOf](Account& account, const http::Request&) {
             return statusOf(account);
         });
     });
 
-    server_->post(kStatusPath, [this, guarded, statusOf](const http::Request& request) {
+    server.post(kStatusPath, [this, guarded, statusOf](const http::Request& request) {
         return guarded(request, [this, statusOf](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             const bool switching = body.contains("enabled") && body.at("enabled").is_boolean();
@@ -995,13 +1060,13 @@ void HttpFace::apiRoutes()
         });
     };
 
-    server_->get(kProfilePath, [guarded, profileOf](const http::Request& request) {
+    server.get(kProfilePath, [guarded, profileOf](const http::Request& request) {
         return guarded(request, [profileOf](Account& account, const http::Request&) {
             return profileOf(account);
         });
     });
 
-    server_->post(kProfilePath, [guarded, profileOf](const http::Request& request) {
+    server.post(kProfilePath, [guarded, profileOf](const http::Request& request) {
         return guarded(request, [profileOf](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             if (!body.contains("statusText") || !body.at("statusText").is_string()) {
@@ -1012,39 +1077,39 @@ void HttpFace::apiRoutes()
         });
     });
 
-    server_->get(std::string(kProfilePath) + "/avatar", [guarded](const http::Request& request) {
+    server.get(std::string(kProfilePath) + "/avatar", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request&) {
             return avatarResponse(account);
         });
     });
 
-    server_->post(std::string(kProfilePath) + "/avatar", [guarded](const http::Request& request) {
+    server.post(std::string(kProfilePath) + "/avatar", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request& call) {
             return storeAvatar(account, call, {{"avatar", true}});
         });
     });
 
-    server_->del(std::string(kProfilePath) + "/avatar", [guarded](const http::Request& request) {
+    server.del(std::string(kProfilePath) + "/avatar", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request&) {
             account.setAvatar({}, {});
             return http::jsonResponse({{"avatar", false}});
         });
     });
 
-    server_->get("/v1/invite", [guarded](const http::Request& request) {
+    server.get("/v1/invite", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request&) {
             return http::jsonResponse({{"invite", account.inviteUri()}});
         });
     });
 
-    server_->del("/v1/contacts/{b32}", [guarded](const http::Request& request) {
+    server.del("/v1/contacts/{b32}", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request& call) {
             account.removeContact(call.captures.at(0));
             return http::jsonResponse({{"removed", call.captures.at(0)}});
         });
     });
 
-    server_->post("/v1/pictures", [guarded](const http::Request& request) {
+    server.post("/v1/pictures", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             const std::string peer = body.value("peer", std::string());
@@ -1062,7 +1127,7 @@ void HttpFace::apiRoutes()
         });
     });
 
-    server_->post("/v1/files", [guarded](const http::Request& request) {
+    server.post("/v1/files", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             const std::string peer = body.value("peer", std::string());
@@ -1079,7 +1144,7 @@ void HttpFace::apiRoutes()
         });
     });
 
-    server_->post("/v1/downloads", [guarded](const http::Request& request) {
+    server.post("/v1/downloads", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             const std::string peer = body.value("peer", std::string());
@@ -1101,7 +1166,7 @@ void HttpFace::apiRoutes()
         });
     });
 
-    server_->get("/v1/transfers", [guarded](const http::Request& request) {
+    server.get("/v1/transfers", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request&) {
             nlohmann::json listed = nlohmann::json::array();
             for (const Transfer& transfer : account.transfers()) {
@@ -1111,7 +1176,7 @@ void HttpFace::apiRoutes()
         });
     });
 
-    server_->get("/v1/transfers/{hex}", [guarded](const http::Request& request) {
+    server.get("/v1/transfers/{hex}", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request& call) {
             const std::optional<Transfer> transfer
                 = account.transfer(call.query("peer"), call.captures.at(0));
@@ -1123,7 +1188,7 @@ void HttpFace::apiRoutes()
         });
     });
 
-    server_->del("/v1/transfers/{hex}", [guarded](const http::Request& request) {
+    server.del("/v1/transfers/{hex}", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request& call) {
             if (!account.cancelTransfer(call.query("peer"), call.captures.at(0))) {
                 return failure(404, "no transfer of the message " + call.captures.at(0)
@@ -1133,7 +1198,7 @@ void HttpFace::apiRoutes()
         });
     });
 
-    server_->post("/v1/menu", [guarded](const http::Request& request) {
+    server.post("/v1/menu", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             const std::string peer = body.value("peer", std::string());
@@ -1149,7 +1214,7 @@ void HttpFace::apiRoutes()
         });
     });
 
-    server_->post("/v1/forward", [guarded](const http::Request& request) {
+    server.post("/v1/forward", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             const std::string from = body.value("from", std::string());
@@ -1162,13 +1227,13 @@ void HttpFace::apiRoutes()
         });
     });
 
-    server_->get("/v1/chats/{b32}/timer", [guarded](const http::Request& request) {
+    server.get("/v1/chats/{b32}/timer", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request& call) {
             return http::jsonResponse({{"seconds", account.chatTimer(call.captures.at(0))}});
         });
     });
 
-    server_->post("/v1/chats/{b32}/timer", [guarded](const http::Request& request) {
+    server.post("/v1/chats/{b32}/timer", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             if (!body.contains("seconds") || !body.at("seconds").is_number_integer()) {
@@ -1180,21 +1245,21 @@ void HttpFace::apiRoutes()
         });
     });
 
-    server_->post("/v1/chats/{b32}/trim", [guarded](const http::Request& request) {
+    server.post("/v1/chats/{b32}/trim", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request& call) {
             return http::jsonResponse(
                 {{"removed", account.trimChat(call.captures.at(0), keepOf(call))}});
         });
     });
 
-    server_->post("/v1/storage/trim", [guarded](const http::Request& request) {
+    server.post("/v1/storage/trim", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request& call) {
             return http::jsonResponse({{"removed", account.trimEveryChat(keepOf(call))}});
         });
     });
 
     for (const SharedRoute& shared : sharedRoutes()) {
-        addRoute(*server_, shared.verb, kApiPrefix + shared.tail,
+        addRoute(server, shared.verb, kApiPrefix + shared.tail,
             [guarded, action = shared.action](const http::Request& request) {
                 return guarded(request, [&action](Account& account, const http::Request& call) {
                     return action(account, call, kApiFirstCapture);
@@ -1202,7 +1267,7 @@ void HttpFace::apiRoutes()
             });
     }
 
-    server_->post("/v1/receipts", [guarded](const http::Request& request) {
+    server.post("/v1/receipts", [guarded](const http::Request& request) {
         return guarded(request, [](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             const std::string peer = body.value("peer", std::string());
@@ -1215,10 +1280,10 @@ void HttpFace::apiRoutes()
         });
     });
 
-    server_->getAsync("/v1/events",
-        [this](const http::Request& request, http::Responder respond)
+    server.getAsync("/v1/events",
+        [this, holder](const http::Request& request, http::Responder respond)
             -> std::optional<http::Response> {
-            const std::shared_ptr<Account> account = accountForToken(request);
+            const std::shared_ptr<Account> account = holder(request);
             if (account == nullptr) {
                 return tokenRefused(request);
             }
@@ -1550,7 +1615,39 @@ void HttpFace::accountRoutes(http::Server& server, const Face face)
 
     server.get(base, [this, forAccount](const http::Request& request) {
         return forAccount(request, [this](Account& account, const http::Request&) {
-            return http::jsonResponse(accountJson(account, runtime_.settings()));
+            nlohmann::json described = accountJson(account, runtime_.settings());
+            described["apiAddress"] = apiAddressOf(account.id());
+            return http::jsonResponse(described);
+        });
+    });
+
+    server.post(base + "/api-address", [this, forAccount](const http::Request& request) {
+        return forAccount(request, [this](Account& account, const http::Request&) {
+            const std::lock_guard<std::mutex> lock(apiAddressMutex_);
+            if (!runtime_.settings().apiKeys(account.id()).empty()) {
+                return failure(409, "the account already has an API address");
+            }
+            const i2p::Keys keys = i2p::Keys::generate();
+            openApiFront(account.id(), keys);
+            try {
+                runtime_.settings().setApiKeys(account.id(), toBase64(keys.blob()));
+            } catch (...) {
+                closeApiFront(account.id());
+                throw;
+            }
+            return http::jsonResponse({{"apiAddress", apiAddressOf(account.id())}});
+        });
+    });
+
+    server.del(base + "/api-address", [this, forAccount](const http::Request& request) {
+        return forAccount(request, [this](Account& account, const http::Request&) {
+            const std::lock_guard<std::mutex> lock(apiAddressMutex_);
+            if (runtime_.settings().apiKeys(account.id()).empty()) {
+                return failure(404, "the account has no API address");
+            }
+            closeApiFront(account.id());
+            runtime_.settings().setApiKeys(account.id(), std::string());
+            return http::jsonResponse({{"ok", true}});
         });
     });
 
@@ -1639,6 +1736,7 @@ void HttpFace::accountRoutes(http::Server& server, const Face face)
             return failure(401, "sign in first");
         }
         try {
+            closeApiFront(request.captures.at(0));
             runtime_.removeAccount(request.captures.at(0));
             return http::jsonResponse({{"ok", true}});
         } catch (const std::exception& error) {

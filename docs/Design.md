@@ -177,6 +177,13 @@ Authentication is a bearer token, issued in the web interface under a name and
 shown once. Whoever holds one holds the account, so the listener is on loopback
 unless an administrator moves it deliberately.
 
+An account may also answer its API on an I2P address of its own: one b33
+destination, added and removed by an administrator, never two at once. Its keys
+live with the account in the service's settings, so a backup carries them, and
+its tunnels come from the router the accounts use. A stream to it reaches a
+loopback listener that serves the `/v1` routes alone and takes only the tokens
+of that account; the web interface and the management routes are not there.
+
 The host is managed by its administrators, and an administrator is a key: the
 `admins` list in the config holds their fingerprints. A host with an empty list
 is unclaimed, and the first key to sign in to the web interface claims it.
