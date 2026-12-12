@@ -97,6 +97,14 @@ one place, and the interface says so where it offers the export.
 | [docs/Api.md](docs/Api.md) | The REST API a bot is written against |
 | [docs/Design.md](docs/Design.md) | How the daemon is put together and why |
 
+## Is AI allowed?
+
+Yes, and it is strongly encouraged. Two things are forbidden. Comments in code that explain
+the obvious: they are the first thing to fall out of step with the code when it changes.
+Naming an AI as an author or co-author of a commit: the project is no place to advertise AI
+companies. Pull requests are considered only when agreed on beforehand and with a guarantee
+that the result was checked by hand.
+
 ## License
 
 GPL-3.0, see `LICENSE`. The `common` submodule is MIT.
