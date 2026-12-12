@@ -32,34 +32,30 @@ daemon is built on lives in `common-cpp` and is shared with the desktop client
 
 ## Installing
 
-Debian 13 is the platform this is built and tested on, and the only one it is
-offered for. Every release carries a package for amd64 and arm64, in the
-Bazarish package repository:
+The package is one static program, built against musl, and runs on any Linux on
+x86_64 or aarch64; it comes as deb and rpm with a systemd unit and as apk with an
+OpenRC script. `setup.sh` adds the signed Bazarish repository to apt, dnf, zypper
+or apk, whichever the system has, and installs the package; later upgrades come
+with the system's own:
 
 ```
-curl -fsSL https://bazarish.org/deb/setup.sh | sudo bash && sudo apt install bazarish-bot
+curl -fsSL https://bazarish.org/setup.sh | sudo sh -s bazarish-bot
 ```
 
-`packaging/install.sh` installs a package from a URL or a path instead:
-
-```
-curl -fsSL <install.sh URL> | sudo sh -s -- <package URL or path, {arch} for the architecture>
-```
-
-The package owns the program and its unit and nothing else. On first install it
-writes `/etc/bazarish/bot.json` from the template, creates the `bazarish` user,
+The package owns the program and its init file and nothing else. On first install
+it writes `/etc/bazarish/bot.json` from the template, creates the `bazarish` user,
 starts the service and prints an administrator invitation: a link and its QR
 code; an upgrade replaces the program, keeps the config and the state in
-`/var/lib/bazarish`, and restarts the service, starting it if it was stopped.
+`/var/lib/bazarish`, and restarts the service if it is enabled.
 
-To build it yourself:
+To build the packages yourself, in the builder of `bazarish-server`:
 
 ```
-apt install build-essential cmake ninja-build git libssl-dev zlib1g-dev \
-            libboost-dev libboost-program-options-dev libsqlcipher-dev \
-            libqrencode-dev libopus-dev libicu-dev dpkg-dev python3 pkg-config
 git clone --recursive https://github.com/bazarish/bazarish-bot
-cd bazarish-bot && packaging/deb/build.sh out
+podman build -t bazarish-static bazarish-bot/bazarish-server/packaging/static
+podman run --rm -v $PWD/bazarish-bot:/src bazarish-static sh -c \
+    'bash /src/bazarish-server/packaging/static/build.sh /src /src/build &&
+     bash /src/packaging/pack.sh /src /src/build /src/out'
 ```
 
 The embedded router is always built in and carries every account in the

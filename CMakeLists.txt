@@ -21,7 +21,7 @@ add_subdirectory(${BAZARISH_SERVER_DIR}/server-service bazarish-server-service)
 add_subdirectory(${BAZARISH_SERVER_DIR}/facade-http bazarish-facade-http)
 
 find_package(Threads REQUIRED)
-find_package(ICU REQUIRED COMPONENTS uc i18n)
+find_package(ICU REQUIRED COMPONENTS i18n uc data)
 
 add_library(bazarish_bot_lib STATIC
     src/Account.cpp
@@ -56,7 +56,7 @@ target_include_directories(bazarish_bot_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/s
 target_include_directories(bazarish_bot_lib PRIVATE ${SQLCIPHER_INCLUDE_DIR})
 target_link_libraries(bazarish_bot_lib PUBLIC
     Bazarish::Client bazarish_server_lib bazarish_service_lib bazarish_facade_lib
-    ICU::uc ICU::i18n Threads::Threads)
+    ICU::i18n ICU::uc ICU::data Threads::Threads)
 target_compile_options(bazarish_bot_lib PRIVATE -Wall -Wextra -Werror)
 
 if(NOT PROJECT_IS_TOP_LEVEL)
