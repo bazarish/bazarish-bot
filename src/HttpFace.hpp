@@ -9,6 +9,8 @@
 #include <bazarish/PortalSession.hpp>
 #include <bazarish/WebAssets.hpp>
 
+#include <nlohmann/json.hpp>
+
 #include <atomic>
 #include <functional>
 #include <list>
@@ -45,6 +47,7 @@ private:
     void openApiFront(const std::string& account, const i2p::Keys& keys);
     void closeApiFront(const std::string& account);
     std::string apiAddressOf(const std::string& account);
+    nlohmann::json catalogJson(Account& account);
     void operatorRoutes(http::Server& server, Face face);
     void accountRoutes(http::Server& server, Face face);
     std::shared_ptr<Account> accountForToken(const http::Request& request) const;

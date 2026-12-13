@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <set>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -50,6 +51,19 @@ try {
         CHECK(token.secret.size() == 64);
         CHECK(token.createdAt > 0);
         CHECK(token.account == first);
+        CHECK(!settings.listed(first));
+        CHECK(settings.hiddenAliases(first).empty());
+        settings.setListed(first, true);
+        settings.setAliasShown(first, "tea", false);
+        settings.setAliasShown(first, "chess-club", false);
+        settings.setAliasShown(first, "chess-club", true);
+        CHECK_THROWS(settings.setAliasShown("unknown", "tea", false));
+    }
+    {
+        Settings settings(file);
+        CHECK(settings.listed(first) && !settings.listed(second));
+        CHECK(settings.hiddenAliases(first) == std::set<std::string>{"tea"});
+        CHECK(settings.hiddenAliases(second).empty());
     }
     {
         Settings settings(file);

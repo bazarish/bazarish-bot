@@ -157,6 +157,12 @@ void Runtime::removeAccount(const std::string& id)
         throw std::runtime_error("open the account first: its server copy is closed from inside it");
     }
     const std::string fingerprint = removed->fingerprint();
+    {
+        const std::lock_guard<std::mutex> lock(catalogMutex_);
+        if (catalog_ != nullptr) {
+            catalog_->withdraw(*removed, true);
+        }
+    }
     removed->closeOnServer();
     {
         const std::lock_guard<std::mutex> lock(accountsMutex_);
@@ -283,7 +289,17 @@ void Runtime::setEnabled(const std::string& id, const bool enabled)
     log::info("account {} switched {}", id, enabled ? "on" : "off");
     if (enabled) {
         account->open();
+        const std::lock_guard<std::mutex> lock(catalogMutex_);
+        if (catalog_ != nullptr && settings_.listed(id)) {
+            catalog_->relist(account->fingerprint());
+        }
         return;
+    }
+    if (account->running()) {
+        const std::lock_guard<std::mutex> lock(catalogMutex_);
+        if (catalog_ != nullptr) {
+            catalog_->withdraw(*account, false);
+        }
     }
     account->close();
     const std::string fingerprint = settings_.fingerprintOf(id);
@@ -302,9 +318,24 @@ void Runtime::setListed(const std::string& id, const bool listed)
     settings_.setListed(id, listed);
     log::info("account {} {} search", id, listed ? "is shown in" : "leaves");
     const std::lock_guard<std::mutex> lock(catalogMutex_);
-    if (catalog_ != nullptr) {
+    if (catalog_ == nullptr) {
+        return;
+    }
+    if (listed) {
+        catalog_->relist(account->fingerprint());
+    } else {
         catalog_->wake();
     }
+}
+
+std::optional<std::uint64_t> Runtime::refreshListing(const std::string& id)
+{
+    const std::shared_ptr<Account> account = this->account(id);
+    const std::lock_guard<std::mutex> lock(catalogMutex_);
+    if (catalog_ == nullptr) {
+        throw std::runtime_error("the catalog is not running");
+    }
+    return catalog_->refresh(account->fingerprint());
 }
 
 std::optional<CatalogHost::Published> Runtime::catalogState(const std::string& fingerprint)

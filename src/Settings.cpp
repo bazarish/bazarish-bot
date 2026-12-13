@@ -128,7 +128,8 @@ void Settings::load()
         }
         accounts_[account] = {entry.value("fingerprint", std::string()), *kind,
             entry.at("acceptsContacts").get<bool>(), entry.at("enabled").get<bool>(),
-            entry.at("history").get<bool>(), entry.value("apiKeys", std::string()), entry.value("catalog", false)};
+            entry.at("history").get<bool>(), entry.value("apiKeys", std::string()), entry.value("catalog", false),
+            entry.value("catalogHidden", std::set<std::string>())};
     }
 }
 
@@ -144,7 +145,7 @@ void Settings::save() const
         accounts[account]
             = {{"fingerprint", entry.fingerprint}, {"kind", accountKindName(entry.kind)},
                 {"acceptsContacts", entry.acceptsContacts}, {"enabled", entry.enabled},
-                {"history", entry.keepsHistory}, {"catalog", entry.listed}};
+                {"history", entry.keepsHistory}, {"catalog", entry.listed}, {"catalogHidden", entry.hiddenAliases}};
         if (!entry.apiKeys.empty()) {
             accounts[account]["apiKeys"] = entry.apiKeys;
         }
@@ -384,6 +385,28 @@ void Settings::setListed(const std::string& account, const bool listed)
         throw std::runtime_error("settings: no account " + account);
     }
     found->second.listed = listed;
+    save();
+}
+
+std::set<std::string> Settings::hiddenAliases(const std::string& account) const
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = accounts_.find(account);
+    return found == accounts_.end() ? std::set<std::string>() : found->second.hiddenAliases;
+}
+
+void Settings::setAliasShown(const std::string& account, const std::string& alias, const bool shown)
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = accounts_.find(account);
+    if (found == accounts_.end()) {
+        throw std::runtime_error("settings: no account " + account);
+    }
+    if (shown) {
+        found->second.hiddenAliases.erase(alias);
+    } else {
+        found->second.hiddenAliases.insert(alias);
+    }
     save();
 }
 

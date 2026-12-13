@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <chrono>
 #include <random>
+#include <set>
 
 namespace bazarish::bot {
 
@@ -86,6 +87,11 @@ i2p::EndpointConfig senderEndpoint()
 
 }  // namespace
 
+std::string catalogAliasKey(const std::string& alias, const std::string& word)
+{
+    return word.empty() ? alias : alias + "-" + word;
+}
+
 CatalogHost::CatalogHost(
     i2p::Router& router, const std::filesystem::path& stateDir, Settings& settings, AccountList accounts)
     : router_(router)
@@ -101,10 +107,16 @@ CatalogHost::CatalogHost(
             published.seq = entry.at("seq").get<std::uint64_t>();
             published.issuedAt = entry.at("issuedAt").get<std::uint64_t>();
             published.nonce = entry.at("nonce").get<std::uint64_t>();
+            published.powBytes = entry.value("powBytes", std::size_t{0});
             published.republishAt = entry.at("republishAt").get<std::uint64_t>();
             published.retryAt = entry.at("retryAt").get<std::uint64_t>();
             published.content = entry.at("content").get<std::string>();
+            published.name = entry.value("name", std::string());
+            published.about = entry.value("about", std::string());
+            published.aliases = entry.value("aliases", std::vector<std::string>());
             published.removed = entry.at("removed").get<bool>();
+            published.farewell = fromHex(entry.value("farewell", std::string()));
+            published.gone = entry.value("gone", false);
             published_[fingerprint] = published;
         }
     }
@@ -132,6 +144,12 @@ void CatalogHost::stop()
         wake_.notify_all();
         worker_.join();
     }
+    std::map<std::string, Mining> stopping;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        stopping.swap(miners_);
+    }
+    stopping.clear();
     keepNode(false);
 }
 
@@ -142,7 +160,13 @@ std::optional<CatalogHost::Published> CatalogHost::published(const std::string& 
     if (found == published_.end()) {
         return std::nullopt;
     }
-    return found->second;
+    Published held = found->second;
+    const auto mining = miners_.find(fingerprint);
+    if (mining != miners_.end() && !mining->second.done->load()) {
+        held.miningBytes = mining->second.zeroBytes;
+        held.miningSince = mining->second.since;
+    }
+    return held;
 }
 
 std::optional<std::string> CatalogHost::nodeAddress() const
@@ -159,10 +183,82 @@ void CatalogHost::save() const
     nlohmann::json held = nlohmann::json::object();
     for (const auto& [fingerprint, published] : published_) {
         held[fingerprint] = {{"seq", published.seq}, {"issuedAt", published.issuedAt}, {"nonce", published.nonce},
-            {"republishAt", published.republishAt}, {"retryAt", published.retryAt}, {"content", published.content},
-            {"removed", published.removed}};
+            {"powBytes", published.powBytes}, {"republishAt", published.republishAt}, {"retryAt", published.retryAt},
+            {"content", published.content}, {"name", published.name}, {"about", published.about},
+            {"aliases", published.aliases}, {"removed", published.removed}, {"farewell", toHex(published.farewell)},
+            {"gone", published.gone}};
     }
     writePrivateFile(dir_ / kPublishedFile, held.dump());
+}
+
+void CatalogHost::withdraw(Account& account, const bool gone)
+{
+    const std::string fingerprint = account.fingerprint();
+    cancelMining(fingerprint);
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = published_.find(fingerprint);
+    if (found == published_.end()) {
+        return;
+    }
+    Published& held = found->second;
+    if (held.seq == 0) {
+        published_.erase(found);
+        save();
+        return;
+    }
+    held.gone = held.gone || gone;
+    if (held.removed || !held.farewell.empty()) {
+        if (held.gone && held.removed) {
+            published_.erase(found);
+        }
+        save();
+        return;
+    }
+    const std::uint64_t now = unixNow();
+    catalog::ListingParts parts;
+    parts.body = catalog::ListingBody{catalog::Kind::eBot, {}, {}, {}, {}, held.seq + 1, now, true};
+    parts.nonce = held.nonce;
+    held.farewell = account.issueCatalogListing(parts);
+    held.seq = parts.body.seq;
+    held.retryAt = 0;
+    save();
+    log::info("catalog: account {} leaves the catalog", account.id());
+    woken_ = true;
+    wake_.notify_all();
+}
+
+void CatalogHost::relist(const std::string& fingerprint)
+{
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto found = published_.find(fingerprint);
+        if (found != published_.end() && !found->second.farewell.empty()) {
+            found->second.farewell.clear();
+            found->second.retryAt = 0;
+            save();
+        }
+    }
+    wake();
+}
+
+std::optional<std::uint64_t> CatalogHost::refresh(const std::string& fingerprint)
+{
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto found = published_.find(fingerprint);
+        if (found == published_.end() || found->second.removed || !found->second.farewell.empty()) {
+            throw std::runtime_error("the account is not in the catalog");
+        }
+        const std::uint64_t allowed = found->second.issuedAt + catalog::kMinReissueSeconds;
+        if (unixNow() < allowed) {
+            return allowed;
+        }
+        found->second.republishAt = 0;
+        found->second.retryAt = 0;
+        save();
+    }
+    wake();
+    return std::nullopt;
 }
 
 void CatalogHost::keepNode(const bool wanted)
@@ -183,16 +279,99 @@ void CatalogHost::keepNode(const bool wanted)
         return;
     }
     catalog::NodeConfig config = catalog::loadOrMakeNodeKeys(dir_ / kKeyFile);
-    config.trackers = catalog::builtInTrackers();
+    config.trackers = catalog::trackers();
     auto node = std::make_unique<catalog::CatalogNode>(router_, store_, config, unixNow);
     log::info("catalog: a public account is here, the node {} is up", node->address());
     const std::lock_guard<std::mutex> lock(mutex_);
     node_ = std::move(node);
 }
 
+void CatalogHost::startMining(const Account& account, const std::size_t zeroBytes)
+{
+    const std::string fingerprint = account.fingerprint();
+    const Bytes keyId = account.catalogKeyId();
+    const std::string id = account.id();
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (miners_.contains(fingerprint)) {
+        return;
+    }
+    Mining& mining = miners_[fingerprint];
+    mining.zeroBytes = zeroBytes;
+    mining.since = unixNow();
+    mining.done = std::make_shared<std::atomic<bool>>(false);
+    log::info("catalog: account {} started mining proof of work, difficulty {} zero bytes", id, zeroBytes);
+    mining.thread = std::jthread([this, fingerprint, keyId, id, zeroBytes, done = mining.done](
+                                     const std::stop_token& stop) {
+        const auto started = std::chrono::steady_clock::now();
+        try {
+            const std::optional<std::uint64_t> mined
+                = catalog::minePow(keyId, zeroBytes, [&stop] { return stop.stop_requested(); });
+            if (!mined.has_value()) {
+                log::info("catalog: account {} stopped mining proof of work", id);
+                done->store(true);
+                return;
+            }
+            {
+                const std::lock_guard<std::mutex> held(mutex_);
+                const auto found = published_.find(fingerprint);
+                if (found != published_.end() && zeroBytes > found->second.powBytes) {
+                    found->second.nonce = *mined;
+                    found->second.powBytes = zeroBytes;
+                    found->second.retryAt = 0;
+                    found->second.republishAt = 0;
+                    save();
+                }
+            }
+            log::info("catalog: account {} finished mining proof of work, difficulty {} zero bytes, in {} s", id,
+                zeroBytes,
+                std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count());
+        } catch (const std::exception& error) {
+            log::warn("catalog: account {} failed mining proof of work: {}", id, error.what());
+        }
+        done->store(true);
+        wake();
+    });
+}
+
+void CatalogHost::cancelMining(const std::string& fingerprint)
+{
+    std::optional<Mining> stopping;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto found = miners_.find(fingerprint);
+        if (found == miners_.end()) {
+            return;
+        }
+        stopping = std::move(found->second);
+        miners_.erase(found);
+    }
+}
+
+void CatalogHost::reapMiners()
+{
+    std::vector<Mining> finished;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        for (auto it = miners_.begin(); it != miners_.end();) {
+            if (it->second.done->load()) {
+                finished.push_back(std::move(it->second));
+                it = miners_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+}
+
 void CatalogHost::run(const std::stop_token& stop)
 {
     while (!stop.stop_requested()) {
+        reapMiners();
+        try {
+            sendFarewells(unixNow());
+        } catch (const std::exception& error) {
+            log::info("catalog: a farewell is not sent: {}", error.what());
+        }
         bool anyListed = false;
         for (const std::shared_ptr<Account>& account : accounts_()) {
             if (stop.stop_requested()) {
@@ -205,7 +384,7 @@ void CatalogHost::run(const std::stop_token& stop)
                 continue;
             }
             try {
-                serve(*account, listed, unixNow(), stop);
+                serve(*account, listed, unixNow());
             } catch (const std::exception& error) {
                 log::info("catalog: account {}: {}", id, error.what());
             }
@@ -221,111 +400,160 @@ void CatalogHost::run(const std::stop_token& stop)
     }
 }
 
-void CatalogHost::serve(Account& account, const bool listed, const std::uint64_t now, const std::stop_token& stop)
+void CatalogHost::sendFarewells(const std::uint64_t now)
+{
+    std::vector<std::pair<std::string, Bytes>> due;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        for (const auto& [fingerprint, held] : published_) {
+            if (!held.farewell.empty() && now >= held.retryAt) {
+                due.emplace_back(fingerprint, held.farewell);
+            }
+        }
+    }
+    for (const auto& [fingerprint, wire] : due) {
+        const std::vector<catalog::PublishAnswer> answers = send(wire, now);
+        const std::size_t taken = static_cast<std::size_t>(std::count_if(
+            answers.begin(), answers.end(), [](const catalog::PublishAnswer& answer) { return answer.taken; }));
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto found = published_.find(fingerprint);
+        if (found == published_.end() || found->second.farewell != wire) {
+            continue;
+        }
+        Published& held = found->second;
+        if (taken == 0) {
+            held.note = answers.empty() ? "no catalog node answered" : answers.front().refused + ": " + answers.front().reason;
+            held.retryAt = now + kRetrySeconds + jitter(kRetrySeconds);
+            log::info("catalog: a farewell was not taken: {}", held.note);
+            save();
+            continue;
+        }
+        log::info("catalog: a listing left the catalog on {} of {} nodes", taken, answers.size());
+        if (held.gone) {
+            published_.erase(found);
+        } else {
+            held.farewell.clear();
+            held.removed = true;
+            held.issuedAt = now;
+            held.takenBy = taken;
+            held.note.clear();
+            held.retryAt = 0;
+        }
+        save();
+    }
+}
+
+void CatalogHost::serve(Account& account, const bool listed, const std::uint64_t now)
 {
     const std::string fingerprint = account.fingerprint();
-    std::optional<Published> known = published(fingerprint);
-    if (!listed && (!known.has_value() || known->removed)) {
+    const std::optional<Published> known = published(fingerprint);
+    if (!listed) {
+        if (known.has_value() && !known->removed && known->farewell.empty()) {
+            withdraw(account, false);
+        } else {
+            cancelMining(fingerprint);
+        }
         return;
     }
-    Published held = known.value_or(Published{});
-    if (!known.has_value()) {
-        held.retryAt = now + jitter(kFirstPublishJitterSeconds);
+    if (known.has_value() && !known->farewell.empty()) {
+        return;
     }
-    const auto keep = [this, &fingerprint, &held] {
+    if (!known.has_value()) {
         const std::lock_guard<std::mutex> lock(mutex_);
-        published_[fingerprint] = held;
+        Published fresh;
+        fresh.retryAt = now + jitter(kFirstPublishJitterSeconds);
+        published_[fingerprint] = fresh;
         save();
-    };
+        return;
+    }
+    const Published& held = *known;
     if (now < held.retryAt) {
-        if (!known.has_value()) {
-            keep();
-        }
         return;
     }
     if (held.nonce == 0) {
-        const std::optional<std::uint64_t> mined = catalog::minePow(
-            account.catalogKeyId(), catalog::kPowMinZeroBytes, [&stop] { return stop.stop_requested(); });
-        if (!mined.has_value()) {
+        startMining(account, catalog::kPowMinZeroBytes);
+        return;
+    }
+    if (now < held.issuedAt + catalog::kMinReissueSeconds) {
+        return;
+    }
+    catalog::ListingBody body = bodyOf(account, held, now);
+    if (body.name.empty()) {
+        return;
+    }
+    const std::string content = contentOf(body);
+    if (content == held.content && !held.removed && now < held.republishAt) {
+        return;
+    }
+    const std::vector<Bytes> proofs = proveAliases(body, now);
+    catalog::ListingParts parts;
+    parts.body = std::move(body);
+    parts.nonce = held.nonce;
+    catalog::attachAliasProofs(parts, proofs);
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        Published& slot = published_.at(fingerprint);
+        if (!slot.farewell.empty()) {
             return;
         }
-        held.nonce = *mined;
-        keep();
+        parts.body.seq = slot.seq + 1;
+        slot.seq = parts.body.seq;
+        save();
     }
 
-    std::optional<catalog::ListingParts> parts;
-    std::string content;
-    if (listed) {
-        if (now < held.issuedAt + catalog::kMinReissueSeconds) {
-            return;
-        }
-        catalog::ListingBody body = bodyOf(account, held, now);
-        if (body.name.empty()) {
-            return;
-        }
-        content = contentOf(body);
-        if (content == held.content && !held.removed && now < held.republishAt) {
-            return;
-        }
-        const std::vector<Bytes> answers = proveAliases(body, now);
-        parts.emplace();
-        parts->body = std::move(body);
-        parts->nonce = held.nonce;
-        catalog::attachAliasProofs(*parts, answers);
-    } else {
-        parts.emplace();
-        parts->body = catalog::ListingBody{catalog::Kind::eBot, {}, {}, {}, {}, held.seq + 1, now, true};
-        parts->nonce = held.nonce;
-    }
-
-    const Bytes wire = account.issueCatalogListing(*parts);
+    const Bytes wire = account.issueCatalogListing(parts);
     const std::vector<catalog::PublishAnswer> answers = send(wire, now);
     std::optional<catalog::Floor> floor;
-    held.takenBy = 0;
-    held.note = answers.empty() ? "no catalog node answered" : std::string();
+    std::size_t takenBy = 0;
+    std::string note = answers.empty() ? "no catalog node answered" : std::string();
     for (const catalog::PublishAnswer& answer : answers) {
         if (answer.taken) {
-            ++held.takenBy;
+            ++takenBy;
             continue;
         }
-        held.note = answer.refused + ": " + answer.reason;
+        note = answer.refused + ": " + answer.reason;
         if (answer.floor.has_value()) {
             floor = answer.floor;
         }
     }
-    if (held.takenBy > 0) {
-        held.seq = parts->body.seq;
-        held.issuedAt = now;
-        held.removed = parts->body.removed;
-        held.content = content;
-        held.retryAt = 0;
-        held.republishAt = now + kRepublishSeconds - kRepublishJitterSeconds / 2 + jitter(kRepublishJitterSeconds);
-        log::info("catalog: account {} {} on {} of {} nodes", account.id(),
-            held.removed ? "left the catalog" : "is listed", held.takenBy, answers.size());
-    } else {
-        held.retryAt = now + kRetrySeconds + jitter(kRetrySeconds);
-        log::info("catalog: account {} was not taken: {}", account.id(), held.note);
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        Published& slot = published_.at(fingerprint);
+        slot.takenBy = takenBy;
+        slot.note = note;
+        if (takenBy > 0) {
+            slot.issuedAt = now;
+            slot.removed = false;
+            slot.content = content;
+            slot.name = parts.body.name;
+            slot.about = parts.body.about;
+            slot.aliases.clear();
+            for (const AliasQuery& alias : parts.body.aliases) {
+                slot.aliases.push_back(catalogAliasKey(alias.name, alias.word));
+            }
+            slot.retryAt = 0;
+            slot.republishAt = now + kRepublishSeconds - kRepublishJitterSeconds / 2 + jitter(kRepublishJitterSeconds);
+            log::info("catalog: account {} is listed on {} of {} nodes", account.id(), takenBy, answers.size());
+        } else {
+            slot.retryAt = now + kRetrySeconds + jitter(kRetrySeconds);
+            log::info("catalog: account {} was not taken: {}", account.id(), note);
+        }
+        save();
     }
-    if (floor.has_value() && listed) {
-        mineStronger(account, wire, *floor, held, now, stop);
+    if (floor.has_value()) {
+        mineStronger(account, wire, *floor, now);
     }
-    keep();
 }
 
-void CatalogHost::mineStronger(Account& account, const Bytes& wire, const catalog::Floor& floor, Published& held,
-    const std::uint64_t now, const std::stop_token& stop)
+void CatalogHost::mineStronger(
+    const Account& account, const Bytes& wire, const catalog::Floor& floor, const std::uint64_t now)
 {
     if (catalog::checkListing(wire, registry::builtInRoot(), now).aliasWeight != floor.weight) {
         return;
     }
     const std::size_t stronger = catalog::leadingZeroBytes(floor.pow) + 1;
-    log::info("catalog: the catalog is full, account {} mines work of {} zero bytes", account.id(), stronger);
-    const std::optional<std::uint64_t> mined
-        = catalog::minePow(account.catalogKeyId(), stronger, [&stop] { return stop.stop_requested(); });
-    if (mined.has_value()) {
-        held.nonce = *mined;
-        held.retryAt = 0;
-    }
+    log::info("catalog: the catalog is full, account {} needs a stronger proof of work", account.id());
+    startMining(account, stronger);
 }
 
 catalog::ListingBody CatalogHost::bodyOf(Account& account, const Published& held, const std::uint64_t now) const
@@ -333,8 +561,9 @@ catalog::ListingBody CatalogHost::bodyOf(Account& account, const Published& held
     catalog::ListingBody body{
         settings_.kind(account.id()) == Settings::AccountKind::eGroup ? catalog::Kind::eGroup : catalog::Kind::eBot,
         account.displayName(), account.statusText(), account.inviteUri(), {}, held.seq + 1, now, false};
+    const std::set<std::string> hidden = settings_.hiddenAliases(account.id());
     for (const Account::Alias& alias : account.aliases().held) {
-        if (alias.live) {
+        if (alias.live && !hidden.contains(catalogAliasKey(alias.alias, alias.word))) {
             body.aliases.push_back(AliasQuery{alias.alias, alias.word});
         }
     }

@@ -11,6 +11,7 @@
 #include <BuildVersion.hpp>
 #include <QrSvg.hpp>
 #include <bazarish/Bytes.hpp>
+#include <bazarish/Catalog.hpp>
 #include <bazarish/Clock.hpp>
 #include <bazarish/HttpClient.hpp>
 #include <bazarish/HttpResponses.hpp>
@@ -29,6 +30,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -942,6 +944,36 @@ void HttpFace::closeApiFront(const std::string& account)
     closing.server->stop();
 }
 
+nlohmann::json HttpFace::catalogJson(Account& account)
+{
+    const std::string id = account.id();
+    const Settings::AccountKind kind = runtime_.settings().kind(id);
+    if (kind != Settings::AccountKind::eBot && kind != Settings::AccountKind::eGroup) {
+        throw std::runtime_error("only a bot or a group is shown in search");
+    }
+    const std::set<std::string> hidden = runtime_.settings().hiddenAliases(id);
+    nlohmann::json aliases = nlohmann::json::array();
+    for (const Account::Alias& alias : account.aliases().held) {
+        if (!alias.live) {
+            continue;
+        }
+        const std::string key = catalogAliasKey(alias.alias, alias.word);
+        aliases.push_back({{"alias", key}, {"shown", !hidden.contains(key)}});
+    }
+    nlohmann::json described = {{"listed", runtime_.settings().listed(id)}, {"aliases", aliases},
+        {"aliasLimit", catalog::kMaxAliases}};
+    const std::optional<CatalogHost::Published> listing = runtime_.catalogState(account.fingerprint());
+    if (listing.has_value()) {
+        described["card"] = {{"issuedAt", listing->issuedAt}, {"removed", listing->removed},
+            {"leaving", !listing->farewell.empty()}, {"takenBy", listing->takenBy}, {"note", listing->note},
+            {"name", listing->name}, {"about", listing->about}, {"aliases", listing->aliases},
+            {"powBytes", listing->powBytes}, {"miningBytes", listing->miningBytes},
+            {"miningSince", listing->miningSince},
+            {"refreshAt", listing->issuedAt == 0 ? 0 : listing->issuedAt + catalog::kMinReissueSeconds}};
+    }
+    return described;
+}
+
 std::string HttpFace::apiAddressOf(const std::string& account)
 {
     const std::lock_guard<std::mutex> lock(apiFrontsMutex_);
@@ -1617,12 +1649,6 @@ void HttpFace::accountRoutes(http::Server& server, const Face face)
         return forAccount(request, [this](Account& account, const http::Request&) {
             nlohmann::json described = accountJson(account, runtime_.settings());
             described["apiAddress"] = apiAddressOf(account.id());
-            described["listed"] = runtime_.settings().listed(account.id());
-            const std::optional<CatalogHost::Published> listing = runtime_.catalogState(described["fingerprint"].get<std::string>());
-            if (listing.has_value() && listing->issuedAt != 0) {
-                described["catalog"] = {{"issuedAt", listing->issuedAt}, {"removed", listing->removed},
-                    {"takenBy", listing->takenBy}, {"note", listing->note}};
-            }
             return http::jsonResponse(described);
         });
     });
@@ -1726,18 +1752,13 @@ void HttpFace::accountRoutes(http::Server& server, const Face face)
                 account.setKeepsHistory(keeps);
                 return http::jsonResponse({{"history", keeps}});
             }
-            if (action == "catalog") {
-                const bool listed = body.at("listed").get<bool>();
-                runtime_.setListed(account.id(), listed);
-                return http::jsonResponse({{"listed", listed}});
-            }
             if (action == "accept-contacts" && account.kind() == Settings::AccountKind::eBot) {
                 const bool accepts = body.at("accepts").get<bool>();
                 runtime_.settings().setAcceptsContacts(account.id(), accepts);
                 return http::jsonResponse({{"acceptsContacts", accepts}});
             }
             return failure(400,
-                "the action is open, rename, new-address, retry-routing, history, catalog"
+                "the action is open, rename, new-address, retry-routing, history"
                 " or accept-contacts");
         });
     });
@@ -1825,6 +1846,39 @@ void HttpFace::accountRoutes(http::Server& server, const Face face)
             }
             return failure(400, "\"check\" asks the registry; \"alias\" with \"resolving\" "
                                 "points one here or nowhere");
+        });
+    });
+
+    server.get(base + "/catalog", [this, forAccount](const http::Request& request) {
+        return forAccount(request, [this](Account& account, const http::Request&) {
+            return http::jsonResponse(catalogJson(account));
+        });
+    });
+
+    server.post(base + "/catalog", [this, forAccount](const http::Request& request) {
+        return forAccount(request, [this](Account& account, const http::Request& call) {
+            const nlohmann::json body = bazarish::parseJson(call.body);
+            if (body.contains("listed")) {
+                runtime_.setListed(account.id(), body.at("listed").get<bool>());
+                return http::jsonResponse(catalogJson(account));
+            }
+            if (body.contains("alias") && body.contains("shown")) {
+                runtime_.settings().setAliasShown(
+                    account.id(), body.at("alias").get<std::string>(), body.at("shown").get<bool>());
+                return http::jsonResponse(catalogJson(account));
+            }
+            if (body.value("refresh", false)) {
+                const std::optional<std::uint64_t> allowedAt = runtime_.refreshListing(account.id());
+                if (allowedAt.has_value()) {
+                    nlohmann::json refused = catalogJson(account);
+                    refused["error"] = "the listing was published less than an hour ago";
+                    refused["allowedAt"] = *allowedAt;
+                    return http::jsonResponse(refused, 409);
+                }
+                return http::jsonResponse(catalogJson(account));
+            }
+            return failure(400, "\"listed\" shows or hides the account; \"alias\" with \"shown\" picks an alias;"
+                                " \"refresh\" republishes now");
         });
     });
 

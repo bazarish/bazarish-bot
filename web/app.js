@@ -44,6 +44,7 @@ const kAccountViews = [
     ["chats", N_("Chats")],
     ["contacts", N_("Contacts")],
     ["aliases", N_("Aliases")],
+    ["publicity", N_("Publicity")],
     ["sign", N_("Sign")],
     ["api", N_("API")],
     ["account", N_("Account")],
@@ -65,6 +66,7 @@ const kGroupViews = [
     ["requests", N_("Requests")],
     ["posts", N_("Posts")],
     ["aliases", N_("Aliases")],
+    ["publicity", N_("Publicity")],
     ["sign", N_("Sign")],
     ["api", N_("API")],
     ["account", N_("Account")],
@@ -84,6 +86,7 @@ const kStateLabels = {
     banned: N_("blocked"),
 };
 const kPostsPage = 100;
+const kMsPerSecond = 1000;
 const kMsPerMinute = 60 * 1000;
 const kMsPerHour = 60 * kMsPerMinute;
 const kMsPerDay = 24 * kMsPerHour;
@@ -1259,9 +1262,6 @@ async function viewAccount() {
     identity.append(avatarBlock(account));
     identity.append(statusBlock(account));
     view.append(identity);
-    if (account.kind === "bot" || account.kind === "group") {
-        view.append(searchCard(account));
-    }
 
     const keys = node("article", "panel-box");
     keys.append(node("p", "block-title", t("Keys")));
@@ -1507,42 +1507,119 @@ function avatarBlock(account) {
     return block;
 }
 
-function searchCard(account) {
-    const card = node("article", "panel-box");
-    card.append(node("p", "block-title", t("Search")));
-    const showing = node("label", "check check-lead");
-    const shown = node("input");
-    shown.type = "checkbox";
-    shown.checked = account.listed;
-    showing.append(shown, node("span", null, t("Show in search")));
-    const state = node("p", "hint");
-    const said = node("p", "hint");
-    const describe = () => {
-        const listing = account.catalog;
-        if (listing && listing.removed) {
-            state.textContent = t("Removed from search");
-        } else if (listing && listing.takenBy > 0) {
-            state.textContent = t("Published on %1 catalog nodes", String(listing.takenBy));
-        } else if (shown.checked) {
-            state.textContent = t("Not published yet");
-        } else {
-            state.textContent = "";
+async function viewPublic() {
+    const view = node("section", "view");
+    view.append(node("h1", "view-title", t("Publicity")));
+    const body = node("div");
+    view.append(body);
+    const draw = (state) => {
+        body.replaceChildren();
+        const card = state.card;
+        const top = node("article", "panel-box");
+        const showing = node("label", "check check-lead");
+        const shown = node("input");
+        shown.type = "checkbox";
+        shown.checked = state.listed;
+        showing.append(shown, node("span", null, t("Show in search")));
+        const said = node("p", "hint");
+        shown.onchange = async () => {
+            said.textContent = "";
+            try {
+                draw(await call("POST", base() + "/catalog", {listed: shown.checked}));
+            } catch (error) {
+                shown.checked = !shown.checked;
+                showError(said, error);
+            }
+        };
+        top.append(showing, node("p", "hint",
+            t("Anyone can find the name, the status, the invite link and the aliases")), said);
+        body.append(top);
+
+        const current = node("article", "panel-box");
+        current.append(node("p", "block-title", t("Card in the catalog")));
+        let stateText = "";
+        if (card && card.leaving) {
+            stateText = t("Being removed from search");
+        } else if (card && card.removed) {
+            stateText = t("Removed from search");
+        } else if (card && card.takenBy > 0) {
+            stateText = t("Published on %1 catalog nodes", String(card.takenBy));
+        } else if (state.listed) {
+            stateText = t("Not published yet");
         }
-    };
-    describe();
-    shown.onchange = async () => {
-        said.textContent = "";
-        try {
-            await call("POST", base(), {action: "catalog", listed: shown.checked});
-        } catch (error) {
-            shown.checked = !shown.checked;
-            showError(said, error);
+        if (stateText) {
+            current.append(node("p", "hint", stateText));
         }
-        describe();
+        if (card && card.issuedAt > 0 && !card.removed) {
+            current.append(facts([
+                [t("Last published"), when(card.issuedAt * kMsPerSecond)],
+                [t("Name"), card.name],
+                [t("Status"), card.about],
+                [t("Aliases"), card.aliases.length > 0
+                    ? card.aliases.map((alias) => kAliasSigil + alias).join(" ") : t("No alias")],
+            ], false));
+        }
+        if (card && card.miningBytes > 0) {
+            current.append(node("p", "hint", t("Proof of work: mining, difficulty %1 zero bytes, since %2",
+                String(card.miningBytes), when(card.miningSince * kMsPerSecond))));
+        } else if (card && card.powBytes > 0) {
+            current.append(node("p", "hint",
+                t("Proof of work: done, difficulty %1 zero bytes", String(card.powBytes))));
+        }
+        if (card && card.note) {
+            current.append(node("p", "hint", card.note));
+        }
+        const refreshed = node("p", "hint");
+        const footer = node("p", "form-footer");
+        const update = node("button", "btn", t("Update"));
+        const waitUntil = card ? card.refreshAt * kMsPerSecond : 0;
+        update.disabled = !state.listed || !card || card.removed || card.leaving || card.issuedAt === 0
+            || Date.now() < waitUntil;
+        if (state.listed && card && card.issuedAt > 0 && Date.now() < waitUntil) {
+            refreshed.textContent = t("Next update after %1", when(waitUntil));
+        }
+        update.onclick = async () => {
+            update.disabled = true;
+            try {
+                draw(await call("POST", base() + "/catalog", {refresh: true}));
+            } catch (error) {
+                showError(refreshed, error);
+            }
+        };
+        footer.append(update);
+        current.append(footer, refreshed);
+        body.append(current);
+
+        const picks = node("article", "panel-box");
+        picks.append(node("p", "block-title", t("Aliases in the card")));
+        picks.append(node("p", "hint",
+            t("Aliases that point to this account. At most %1 go into the card.", String(state.aliasLimit))));
+        if (state.aliases.length === 0) {
+            picks.append(node("p", "empty", t("No alias points to this account")));
+        }
+        const picked = node("p", "hint");
+        for (const alias of state.aliases) {
+            const line = node("label", "check");
+            const box = node("input");
+            box.type = "checkbox";
+            box.checked = alias.shown;
+            box.onchange = async () => {
+                picked.textContent = "";
+                try {
+                    draw(await call("POST", base() + "/catalog", {alias: alias.alias, shown: box.checked}));
+                } catch (error) {
+                    box.checked = !box.checked;
+                    showError(picked, error);
+                }
+            };
+            line.append(box, node("span", null, kAliasSigil + alias.alias));
+            picks.append(line);
+        }
+        picks.append(picked);
+        body.append(picks);
     };
-    card.append(showing, node("p", "hint",
-        t("Anyone can find the name, the status, the invite link and the aliases.")), state, said);
-    return card;
+    draw(await call("GET", base() + "/catalog"));
+    return view;
 }
 
 function statusBlock(account) {
@@ -2675,6 +2752,7 @@ const views = {
     chats: viewChats,
     contacts: viewContacts,
     aliases: viewAliases,
+    publicity: viewPublic,
     sign: viewSign,
     api: viewApi,
     account: viewAccount,
@@ -2702,7 +2780,7 @@ async function render() {
         }
         await drawSidebar();
         const summary = accounts.find((account) => account.id === accountId);
-        const needsOpen = ["chats", "contacts", "aliases", "sign", "api", "group", "members",
+        const needsOpen = ["chats", "contacts", "aliases", "publicity", "sign", "api", "group", "members",
             "requests", "posts", "seeder"].includes(route.view);
         if (needsOpen && summary && !summary.running) {
             const waiting = node("section", "view");

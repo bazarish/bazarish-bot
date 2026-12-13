@@ -8,6 +8,7 @@
 #include <bazarish/CatalogStore.hpp>
 #include <bazarish/I2p.hpp>
 
+#include <atomic>
 #include <condition_variable>
 #include <filesystem>
 #include <functional>
@@ -21,6 +22,8 @@
 
 namespace bazarish::bot {
 
+std::string catalogAliasKey(const std::string& alias, const std::string& word);
+
 class CatalogHost {
 public:
     using AccountList = std::function<std::vector<std::shared_ptr<Account>>()>;
@@ -29,12 +32,20 @@ public:
         std::uint64_t seq = 0;
         std::uint64_t issuedAt = 0;
         std::uint64_t nonce = 0;
+        std::size_t powBytes = 0;
         std::uint64_t republishAt = 0;
         std::uint64_t retryAt = 0;
         std::string content;
+        std::string name;
+        std::string about;
+        std::vector<std::string> aliases;
         bool removed = false;
         std::size_t takenBy = 0;
         std::string note;
+        Bytes farewell;
+        bool gone = false;
+        std::size_t miningBytes = 0;
+        std::uint64_t miningSince = 0;
     };
 
     CatalogHost(i2p::Router& router, const std::filesystem::path& stateDir, Settings& settings, AccountList accounts);
@@ -44,18 +55,31 @@ public:
 
     void wake();
     void stop();
+    void withdraw(Account& account, bool gone);
+    void relist(const std::string& fingerprint);
+    std::optional<std::uint64_t> refresh(const std::string& fingerprint);
     std::optional<Published> published(const std::string& fingerprint) const;
     std::optional<std::string> nodeAddress() const;
 
 private:
     void run(const std::stop_token& stop);
     void keepNode(bool wanted);
-    void serve(Account& account, bool listed, std::uint64_t now, const std::stop_token& stop);
+    struct Mining {
+        std::size_t zeroBytes = 0;
+        std::uint64_t since = 0;
+        std::shared_ptr<std::atomic<bool>> done;
+        std::jthread thread;
+    };
+
+    void serve(Account& account, bool listed, std::uint64_t now);
+    void sendFarewells(std::uint64_t now);
+    void startMining(const Account& account, std::size_t zeroBytes);
+    void cancelMining(const std::string& fingerprint);
+    void reapMiners();
     catalog::ListingBody bodyOf(Account& account, const Published& held, std::uint64_t now) const;
     std::vector<Bytes> proveAliases(catalog::ListingBody& body, std::uint64_t now);
     std::vector<catalog::PublishAnswer> send(const Bytes& wire, std::uint64_t now);
-    void mineStronger(Account& account, const Bytes& wire, const catalog::Floor& floor, Published& held,
-        std::uint64_t now, const std::stop_token& stop);
+    void mineStronger(const Account& account, const Bytes& wire, const catalog::Floor& floor, std::uint64_t now);
     void save() const;
 
     i2p::Router& router_;
@@ -68,6 +92,7 @@ private:
     std::condition_variable_any wake_;
     bool woken_ = false;
     std::map<std::string, Published> published_;
+    std::map<std::string, Mining> miners_;
     std::unique_ptr<catalog::CatalogNode> node_;
     std::jthread worker_;
 };

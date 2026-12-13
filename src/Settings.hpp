@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <set>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -57,6 +58,8 @@ public:
     void setKeepsHistory(const std::string& account, bool keeps);
     bool listed(const std::string& account) const;
     void setListed(const std::string& account, bool listed);
+    std::set<std::string> hiddenAliases(const std::string& account) const;
+    void setAliasShown(const std::string& account, const std::string& alias, bool shown);
     std::string apiKeys(const std::string& account) const;
     void setApiKeys(const std::string& account, const std::string& keys);
     void forgetAccount(const std::string& account);
@@ -81,6 +84,7 @@ private:
         bool keepsHistory = true;
         std::string apiKeys;
         bool listed = false;
+        std::set<std::string> hiddenAliases;
     };
     std::map<std::string, AccountEntry> accounts_;
 };

@@ -14,7 +14,6 @@ set(BAZARISH_SERVER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/bazarish-server" CACHE PATH
 
 # A host that embeds the bot's accounts brings its own common, built with the client core and the catalog node.
 if(NOT TARGET bazarish_common)
-    set(BAZARISH_WITH_CATALOG_NODE ON CACHE BOOL "Build the catalog node library")
     add_subdirectory(${BAZARISH_COMMON_DIR} bazarish-common)
 endif()
 add_subdirectory(${BAZARISH_SERVER_DIR}/server-core bazarish-server-core)

@@ -77,6 +77,7 @@ public:
     void setEnabled(const std::string& id, bool enabled);
     void setListed(const std::string& id, bool listed);
     std::optional<CatalogHost::Published> catalogState(const std::string& fingerprint);
+    std::optional<std::uint64_t> refreshListing(const std::string& id);
     Bytes exportEverything();
     i2p::Router& sharedRouter() { return router(); }
 
