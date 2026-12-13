@@ -198,6 +198,11 @@ void ServerSide::admit(const std::string& fingerprint)
     own_.insert(fingerprint);
 }
 
+bool ServerSide::holdsAccount(const std::string& fingerprint) const
+{
+    return !storage_->listClients(fingerprint).empty();
+}
+
 void ServerSide::endMailWait(const std::string& account)
 {
     gate_->notify(account);

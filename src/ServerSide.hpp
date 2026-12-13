@@ -57,6 +57,7 @@ public:
     void forget(const std::string& account);
     void takeDown(const std::string& account);
     void admit(const std::string& fingerprint);
+    bool holdsAccount(const std::string& fingerprint) const;
     // A destination this same process serves: its delivery never leaves the host.
     bool servesLocally(const std::string& destination) const;
     std::shared_ptr<client::DeliveryStream> deliverLocally(

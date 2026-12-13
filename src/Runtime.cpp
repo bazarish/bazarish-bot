@@ -140,6 +140,9 @@ std::string Runtime::adopt(const client::AccountInfo& info, const Settings::Acco
 
 std::string Runtime::createAccount(const std::string& name, const Settings::AccountKind kind)
 {
+    if (kind == Settings::AccountKind::eSeeder && !serverSide().runsTorrents()) {
+        throw std::runtime_error("a seeder needs the built-in I2P router: SAM runs no torrents");
+    }
     return adopt(manager_.create(name, storedAccountKind(kind)), kind);
 }
 
@@ -153,17 +156,20 @@ std::string Runtime::importAccount(const Bytes& bundle, const std::string& bundl
 void Runtime::removeAccount(const std::string& id)
 {
     const std::shared_ptr<Account> removed = account(id);
-    if (!removed->running()) {
+    const bool running = removed->running();
+    const std::string fingerprint = running ? removed->fingerprint() : settings_.fingerprintOf(id);
+    if (!running && serverSide().holdsAccount(fingerprint)) {
         throw std::runtime_error("open the account first: its server copy is closed from inside it");
     }
-    const std::string fingerprint = removed->fingerprint();
-    {
-        const std::lock_guard<std::mutex> lock(catalogMutex_);
-        if (catalog_ != nullptr) {
-            catalog_->withdraw(*removed, true);
+    if (running) {
+        {
+            const std::lock_guard<std::mutex> lock(catalogMutex_);
+            if (catalog_ != nullptr) {
+                catalog_->withdraw(*removed, true);
+            }
         }
+        removed->closeOnServer();
     }
-    removed->closeOnServer();
     {
         const std::lock_guard<std::mutex> lock(accountsMutex_);
         accounts_.erase(id);
