@@ -55,6 +55,8 @@ public:
     void setEnabled(const std::string& account, bool enabled);
     bool keepsHistory(const std::string& account) const;
     void setKeepsHistory(const std::string& account, bool keeps);
+    bool listed(const std::string& account) const;
+    void setListed(const std::string& account, bool listed);
     std::string apiKeys(const std::string& account) const;
     void setApiKeys(const std::string& account, const std::string& keys);
     void forgetAccount(const std::string& account);
@@ -78,6 +80,7 @@ private:
         bool enabled = true;
         bool keepsHistory = true;
         std::string apiKeys;
+        bool listed = false;
     };
     std::map<std::string, AccountEntry> accounts_;
 };

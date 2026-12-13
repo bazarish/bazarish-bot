@@ -119,6 +119,8 @@ public:
     std::optional<i2p::DhtNode> dhtNode() const override { return std::nullopt; }
     Bytes dhtState() const override { return {}; }
     void addDhtPeer(const i2p::TorrentHash&, const std::string&) override {}
+    void pingDhtNode(const i2p::DhtNode&) override {}
+    void announceAndFind(const i2p::TorrentHash&, std::function<void(std::vector<std::string>)>) override {}
     std::vector<i2p::TorrentState> states() const override
     {
         gate_.pass();

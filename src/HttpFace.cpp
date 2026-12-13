@@ -1617,6 +1617,12 @@ void HttpFace::accountRoutes(http::Server& server, const Face face)
         return forAccount(request, [this](Account& account, const http::Request&) {
             nlohmann::json described = accountJson(account, runtime_.settings());
             described["apiAddress"] = apiAddressOf(account.id());
+            described["listed"] = runtime_.settings().listed(account.id());
+            const std::optional<CatalogHost::Published> listing = runtime_.catalogState(described["fingerprint"].get<std::string>());
+            if (listing.has_value() && listing->issuedAt != 0) {
+                described["catalog"] = {{"issuedAt", listing->issuedAt}, {"removed", listing->removed},
+                    {"takenBy", listing->takenBy}, {"note", listing->note}};
+            }
             return http::jsonResponse(described);
         });
     });
@@ -1720,13 +1726,18 @@ void HttpFace::accountRoutes(http::Server& server, const Face face)
                 account.setKeepsHistory(keeps);
                 return http::jsonResponse({{"history", keeps}});
             }
+            if (action == "catalog") {
+                const bool listed = body.at("listed").get<bool>();
+                runtime_.setListed(account.id(), listed);
+                return http::jsonResponse({{"listed", listed}});
+            }
             if (action == "accept-contacts" && account.kind() == Settings::AccountKind::eBot) {
                 const bool accepts = body.at("accepts").get<bool>();
                 runtime_.settings().setAcceptsContacts(account.id(), accepts);
                 return http::jsonResponse({{"acceptsContacts", accepts}});
             }
             return failure(400,
-                "the action is open, rename, new-address, retry-routing, history"
+                "the action is open, rename, new-address, retry-routing, history, catalog"
                 " or accept-contacts");
         });
     });

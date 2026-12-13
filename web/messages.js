@@ -1,6 +1,12 @@
 // Bazarish project (c) 2026
 window.bazarishMessages = {
     "ar": {
+        "Search": "البحث",
+        "Show in search": "الإظهار في البحث",
+        "Removed from search": "أُزيل من البحث",
+        "Published on %1 catalog nodes": "منشور على %1 من عُقد الفهرس",
+        "Not published yet": "لم يُنشر بعد",
+        "Anyone can find the name, the status, the invite link and the aliases.": "يمكن لأي شخص العثور على الاسم والحالة ورابط الدعوة والأسماء المستعارة.",
         "Access": "الوصول",
         "Locally, always on": "محليًا، مفعّل دائمًا",
         "Over I2P": "عبر I2P",
@@ -301,6 +307,12 @@ window.bazarishMessages = {
         "Users": "المستخدمون"
     },
     "es": {
+        "Search": "Búsqueda",
+        "Show in search": "Mostrar en la búsqueda",
+        "Removed from search": "Retirado de la búsqueda",
+        "Published on %1 catalog nodes": "Publicado en %1 nodos del catálogo",
+        "Not published yet": "Aún no publicado",
+        "Anyone can find the name, the status, the invite link and the aliases.": "Cualquiera puede encontrar el nombre, el estado, el enlace de invitación y los alias.",
         "Access": "Acceso",
         "Locally, always on": "Localmente, siempre activo",
         "Over I2P": "Por I2P",
@@ -601,6 +613,12 @@ window.bazarishMessages = {
         "Users": "Usuarios"
     },
     "ru": {
+        "Search": "Поиск",
+        "Show in search": "Показывать в поиске",
+        "Removed from search": "Убран из поиска",
+        "Published on %1 catalog nodes": "Опубликован на узлах каталога: %1",
+        "Not published yet": "Ещё не опубликован",
+        "Anyone can find the name, the status, the invite link and the aliases.": "Имя, статус, ссылку-приглашение и алиасы может найти кто угодно.",
         "Access": "Доступ",
         "Locally, always on": "Локально, всегда включён",
         "Over I2P": "Через I2P",
@@ -901,6 +919,12 @@ window.bazarishMessages = {
         "Users": "Пользователи"
     },
     "zh": {
+        "Search": "搜索",
+        "Show in search": "在搜索中显示",
+        "Removed from search": "已从搜索中移除",
+        "Published on %1 catalog nodes": "已发布在 %1 个目录节点上",
+        "Not published yet": "尚未发布",
+        "Anyone can find the name, the status, the invite link and the aliases.": "任何人都能找到名称、状态、邀请链接和别名。",
         "Access": "访问",
         "Locally, always on": "本地，始终开启",
         "Over I2P": "通过 I2P",

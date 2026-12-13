@@ -927,6 +927,18 @@ std::string Account::inviteUri() const
     return openSession().inviteUri();
 }
 
+Bytes Account::issueCatalogListing(const catalog::ListingParts& parts) const
+{
+    const std::lock_guard<std::mutex> lock(sessionMutex_);
+    return openSession().issueCatalogListing(parts);
+}
+
+Bytes Account::catalogKeyId() const
+{
+    const std::lock_guard<std::mutex> lock(sessionMutex_);
+    return openSession().catalogKeyId();
+}
+
 std::vector<Account::Peer> Account::contacts() const
 {
     const std::lock_guard<std::mutex> lock(sessionMutex_);
@@ -1294,7 +1306,7 @@ void Account::noteAliases(const client::Session& session)
 {
     std::vector<Alias> held;
     for (const client::Session::AliasHolding& holding : session.aliasNames()) {
-        held.push_back({holding.alias, holding.notAfter, holding.renewAfter, holding.bound,
+        held.push_back({holding.alias, holding.word, holding.notAfter, holding.renewAfter, holding.bound,
             holding.bound && holding.live});
     }
     const std::lock_guard<std::mutex> lock(stateMutex_);

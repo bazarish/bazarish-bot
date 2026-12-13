@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Account.hpp"
+#include "CatalogHost.hpp"
 #include "Config.hpp"
 #include "ServerSide.hpp"
 #include "Settings.hpp"
@@ -74,6 +75,8 @@ public:
     };
     RouterReport routerReport();
     void setEnabled(const std::string& id, bool enabled);
+    void setListed(const std::string& id, bool listed);
+    std::optional<CatalogHost::Published> catalogState(const std::string& fingerprint);
     Bytes exportEverything();
     i2p::Router& sharedRouter() { return router(); }
 
@@ -96,6 +99,9 @@ private:
 
     mutable std::mutex accountsMutex_;
     std::map<std::string, std::shared_ptr<Account>> accounts_;
+
+    std::mutex catalogMutex_;
+    std::unique_ptr<CatalogHost> catalog_;
 
 };
 

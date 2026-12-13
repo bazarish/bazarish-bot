@@ -86,6 +86,8 @@ public:
     std::string fingerprint() const;
     std::string displayName() const;
     std::string inviteUri() const;
+    Bytes issueCatalogListing(const catalog::ListingParts& parts) const;
+    Bytes catalogKeyId() const;
 
     struct Peer {
         std::string fingerprint;
@@ -137,6 +139,7 @@ public:
 
     struct Alias {
         std::string alias;
+        std::string word;
         std::int64_t notAfter = 0;
         std::int64_t renewAfter = 0;
         bool resolving = false;

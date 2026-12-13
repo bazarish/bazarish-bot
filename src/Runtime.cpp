@@ -193,10 +193,25 @@ void Runtime::openAll()
             log::info("account {} stays closed: {}", account->id(), error.what());
         }
     }
+    const std::lock_guard<std::mutex> lock(catalogMutex_);
+    if (catalog_ == nullptr) {
+        catalog_ = std::make_unique<CatalogHost>(router(), config_.stateDir, settings_, [this]() {
+            std::vector<std::shared_ptr<Account>> all;
+            const std::lock_guard<std::mutex> held(accountsMutex_);
+            for (const auto& [id, account] : accounts_) {
+                all.push_back(account);
+            }
+            return all;
+        });
+    }
 }
 
 void Runtime::stop()
 {
+    {
+        const std::lock_guard<std::mutex> lock(catalogMutex_);
+        catalog_.reset();
+    }
     std::map<std::string, std::shared_ptr<Account>> closing;
     {
         const std::lock_guard<std::mutex> lock(accountsMutex_);
@@ -275,6 +290,30 @@ void Runtime::setEnabled(const std::string& id, const bool enabled)
     if (!fingerprint.empty()) {
         serverSide().takeDown(fingerprint);
     }
+}
+
+void Runtime::setListed(const std::string& id, const bool listed)
+{
+    const std::shared_ptr<Account> account = this->account(id);
+    const Settings::AccountKind kind = settings_.kind(id);
+    if (kind != Settings::AccountKind::eBot && kind != Settings::AccountKind::eGroup) {
+        throw std::runtime_error("only a bot or a group is shown in search");
+    }
+    settings_.setListed(id, listed);
+    log::info("account {} {} search", id, listed ? "is shown in" : "leaves");
+    const std::lock_guard<std::mutex> lock(catalogMutex_);
+    if (catalog_ != nullptr) {
+        catalog_->wake();
+    }
+}
+
+std::optional<CatalogHost::Published> Runtime::catalogState(const std::string& fingerprint)
+{
+    const std::lock_guard<std::mutex> lock(catalogMutex_);
+    if (catalog_ == nullptr) {
+        return std::nullopt;
+    }
+    return catalog_->published(fingerprint);
 }
 
 void Runtime::quiesced(const std::function<void()>& work)

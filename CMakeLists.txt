@@ -12,8 +12,9 @@ set(BAZARISH_COMMON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/common" CACHE PATH
 set(BAZARISH_SERVER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/bazarish-server" CACHE PATH
     "Path to the bazarish server repository")
 
-# A host that embeds the bot's accounts brings its own common, built with the client core.
+# A host that embeds the bot's accounts brings its own common, built with the client core and the catalog node.
 if(NOT TARGET bazarish_common)
+    set(BAZARISH_WITH_CATALOG_NODE ON CACHE BOOL "Build the catalog node library")
     add_subdirectory(${BAZARISH_COMMON_DIR} bazarish-common)
 endif()
 add_subdirectory(${BAZARISH_SERVER_DIR}/server-core bazarish-server-core)
@@ -26,6 +27,7 @@ find_package(ICU REQUIRED COMPONENTS i18n uc data)
 add_library(bazarish_bot_lib STATIC
     src/Account.cpp
     src/Backup.cpp
+    src/CatalogHost.cpp
     src/Config.cpp
     src/HttpFace.cpp
     src/Admins.cpp
@@ -55,7 +57,7 @@ bazarish_stamp_version(bazarish_bot_lib)
 target_include_directories(bazarish_bot_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(bazarish_bot_lib PRIVATE ${SQLCIPHER_INCLUDE_DIR})
 target_link_libraries(bazarish_bot_lib PUBLIC
-    Bazarish::Client bazarish_server_lib bazarish_service_lib bazarish_facade_lib
+    Bazarish::Client bazarish_catalog_node bazarish_server_lib bazarish_service_lib bazarish_facade_lib
     ICU::i18n ICU::uc ICU::data Threads::Threads)
 target_compile_options(bazarish_bot_lib PRIVATE -Wall -Wextra -Werror)
 

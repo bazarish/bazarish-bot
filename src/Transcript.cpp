@@ -38,13 +38,13 @@ int stateOf(const std::string& status)
     if (status.starts_with(kFailedStatus)) {
         return static_cast<int>(DeliveryState::eFailed);
     }
-    return static_cast<int>(DeliveryState::ePreparing);
+    return static_cast<int>(DeliveryState::eQueued);
 }
 
 std::string statusOf(const int state)
 {
     switch (static_cast<DeliveryState>(state)) {
-    case DeliveryState::ePreparing:
+    case DeliveryState::eQueued:
     case DeliveryState::eDelivering:
         return "sending";
     case DeliveryState::eAtRecipientServer:
@@ -459,7 +459,7 @@ std::vector<client::UnsentRow> Transcript::unfinished()
 {
     const std::lock_guard<std::mutex> lock(mutex_);
     std::optional<std::vector<client::UnsentRow>> rows
-        = store_.unsentOutgoing(static_cast<int>(DeliveryState::ePreparing),
+        = store_.unsentOutgoing(static_cast<int>(DeliveryState::eQueued),
             static_cast<int>(DeliveryState::eDelivering));
     require(rows.has_value());
     return std::move(*rows);

@@ -1259,6 +1259,9 @@ async function viewAccount() {
     identity.append(avatarBlock(account));
     identity.append(statusBlock(account));
     view.append(identity);
+    if (account.kind === "bot" || account.kind === "group") {
+        view.append(searchCard(account));
+    }
 
     const keys = node("article", "panel-box");
     keys.append(node("p", "block-title", t("Keys")));
@@ -1502,6 +1505,44 @@ function avatarBlock(account) {
     row.append(shown, empty, choose, drop, pick);
     block.append(row, said);
     return block;
+}
+
+function searchCard(account) {
+    const card = node("article", "panel-box");
+    card.append(node("p", "block-title", t("Search")));
+    const showing = node("label", "check check-lead");
+    const shown = node("input");
+    shown.type = "checkbox";
+    shown.checked = account.listed;
+    showing.append(shown, node("span", null, t("Show in search")));
+    const state = node("p", "hint");
+    const said = node("p", "hint");
+    const describe = () => {
+        const listing = account.catalog;
+        if (listing && listing.removed) {
+            state.textContent = t("Removed from search");
+        } else if (listing && listing.takenBy > 0) {
+            state.textContent = t("Published on %1 catalog nodes", String(listing.takenBy));
+        } else if (shown.checked) {
+            state.textContent = t("Not published yet");
+        } else {
+            state.textContent = "";
+        }
+    };
+    describe();
+    shown.onchange = async () => {
+        said.textContent = "";
+        try {
+            await call("POST", base(), {action: "catalog", listed: shown.checked});
+        } catch (error) {
+            shown.checked = !shown.checked;
+            showError(said, error);
+        }
+        describe();
+    };
+    card.append(showing, node("p", "hint",
+        t("Anyone can find the name, the status, the invite link and the aliases.")), state, said);
+    return card;
 }
 
 function statusBlock(account) {
