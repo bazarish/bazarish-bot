@@ -322,7 +322,7 @@ nlohmann::json seederUsersJson(const std::vector<SeederUserView>& users)
         rows.push_back({{"fingerprint", view.user.fingerprint},
             {"service", client::seederServiceName(view.user.service)}, {"quota", view.user.quota},
             {"fileLimit", view.user.fileLimit}, {"used", view.used}, {"files", view.files}, {"seeding", view.seeding},
-            {"timerSeconds", view.user.timerSeconds}, {"host", view.host}, {"since", view.user.since}});
+            {"timerSeconds", view.user.timerSeconds}, {"since", view.user.since}});
     }
     return rows;
 }
@@ -376,11 +376,9 @@ std::optional<http::Response> HttpFace::answerEvents(const std::shared_ptr<Accou
         return failure(400, error.what());
     }
     reapPolls(false);
-    {
-        const std::lock_guard<std::mutex> lock(pollsMutex_);
-        if (polls_.size() >= kMaxHeldPolls) {
-            return failure(kTooManyRequests, "too many event polls are held");
-        }
+    const std::lock_guard<std::mutex> lock(pollsMutex_);
+    if (polls_.size() >= kMaxHeldPolls) {
+        return failure(kTooManyRequests, "too many event polls are held");
     }
     const std::shared_ptr<std::atomic<bool>> done = std::make_shared<std::atomic<bool>>(false);
     std::thread poll([account, since, wait, respond = std::move(respond), done]() {
@@ -393,7 +391,6 @@ std::optional<http::Response> HttpFace::answerEvents(const std::shared_ptr<Accou
         }
         done->store(true);
     });
-    const std::lock_guard<std::mutex> lock(pollsMutex_);
     polls_.push_back(Poll{std::move(poll), done});
     return std::nullopt;
 }

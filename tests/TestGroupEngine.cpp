@@ -403,7 +403,7 @@ void checkFileOffers(const fs::path& dir)
 
     client::TorrentTicket ticket;
     ticket.infoHash = std::string(kInfoHashHexChars, 'a');
-    ticket.key = std::string(kKeyHexChars, 'b');
+    ticket.key = SecretBytes(fromHex(std::string(kKeyHexChars, 'b')));
     ticket.peers = {seeder};
     client::IncomingMessage post = incoming(ann, "file");
     post.e2eId = "f1";

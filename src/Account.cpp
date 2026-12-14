@@ -149,10 +149,6 @@ void Account::open()
 void Account::bringUp()
 {
     ServerSide& mailbox = serverSide_();
-    if (settings_.kind(id_) == Settings::AccountKind::eSeeder && !mailbox.runsTorrents()) {
-        throw std::runtime_error("a seeder runs only on an I2P router that runs torrents, and SAM runs none");
-    }
-
     log::info("account {}: opening", id_);
     if (client::Session::storedKind(accountFile_, std::string{})
         != storedAccountKind(settings_.kind(id_))) {

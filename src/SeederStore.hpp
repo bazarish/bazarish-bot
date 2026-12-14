@@ -35,7 +35,6 @@ struct SeederUser {
     std::uint64_t quota = 0;
     std::uint64_t fileLimit = 0;
     std::int64_t timerSeconds = 0;
-    Bytes keys;
     std::int64_t since = 0;
 };
 
@@ -43,6 +42,7 @@ struct SeedFile {
     std::string fingerprint;
     std::string infoHash;
     std::vector<std::string> peers;
+    Bytes keys;
     std::uint64_t quotaBytes = 0;
     std::int64_t acceptedAt = 0;
     std::int64_t wantedAt = 0;

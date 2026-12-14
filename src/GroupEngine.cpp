@@ -5,6 +5,7 @@
 #include <MessageTypes.hpp>
 #include <Seeder.hpp>
 #include <TorrentShelf.hpp>
+#include <TranscriptIngest.hpp>
 
 #include <bazarish/Descriptor.hpp>
 #include <bazarish/Log.hpp>
@@ -173,6 +174,10 @@ void GroupEngine::saveLocked(const Member& member)
 {
     const auto found = members_.find(member.fingerprint);
     const Member before = found == members_.end() ? Member{} : found->second;
+    if (member.state == MemberState::eMember && before.state != MemberState::eMember
+        && memberTotalLocked() >= client::kMaxGroupMembers) {
+        throw std::runtime_error("the group is full");
+    }
     members_[member.fingerprint] = member;
     store_.putMember(member);
     noteRosterLocked(before, member);

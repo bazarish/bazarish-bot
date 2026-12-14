@@ -140,9 +140,6 @@ std::string Runtime::adopt(const client::AccountInfo& info, const Settings::Acco
 
 std::string Runtime::createAccount(const std::string& name, const Settings::AccountKind kind)
 {
-    if (kind == Settings::AccountKind::eSeeder && !serverSide().runsTorrents()) {
-        throw std::runtime_error("a seeder needs the built-in I2P router: SAM runs no torrents");
-    }
     return adopt(manager_.create(name, storedAccountKind(kind)), kind);
 }
 

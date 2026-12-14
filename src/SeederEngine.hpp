@@ -40,7 +40,6 @@ struct SeederLink {
 
 struct SeederUserView {
     SeederUser user;
-    std::string host;
     std::uint64_t used = 0;
     std::size_t files = 0;
     std::size_t seeding = 0;
@@ -77,17 +76,16 @@ private:
 
     struct Hosted {
         std::shared_ptr<bazarish::i2p::TorrentHost> host;
-        std::set<std::string> added;
-        std::map<std::string, std::uint64_t> uploaded;
+        std::uint64_t uploaded = 0;
     };
     struct Wanted {
         Bytes torrentFile;
         std::vector<std::string> peers;
+        Bytes keys;
         Bytes have;
     };
     struct Served {
         std::string fingerprint;
-        Bytes keys;
         std::vector<std::string> held;
         std::map<std::string, Wanted> toAdd;
     };
@@ -117,7 +115,9 @@ private:
     Plan planLocked(std::int64_t nowMs);
     std::optional<Polled> serve(const Served& served);
     void applyLocked(const Polled& polled, std::int64_t nowMs, Actions& actions);
-    void closeHost(const std::string& fingerprint);
+    void closeHosts(const std::string& fingerprint);
+    bool heldLocked(const FileKey& file) const;
+    bool hostsAny(const std::string& fingerprint) const;
     void dropData(const FileKey& file);
     void sweepStrays(const std::string& fingerprint, const std::vector<std::string>& held) const;
     void noteLocked(const std::string& fingerprint, const client::SeedFileState& state);
@@ -135,7 +135,7 @@ private:
     Clock clock_;
 
     mutable std::mutex mutex_;
-    std::map<std::string, Hosted> hosts_;
+    std::map<FileKey, Hosted> hosts_;
     std::map<FileKey, client::SeedFileState> live_;
     std::map<std::string, std::map<std::string, client::SeedFileState>> news_;
     std::set<std::string> headerNews_;

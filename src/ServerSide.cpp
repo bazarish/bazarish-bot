@@ -274,8 +274,7 @@ std::optional<std::int64_t> ServerSide::destinationRenewalAt(const std::string& 
 std::string ServerSide::replaceDestinationFor(
     const std::string& account, const client::AddressKeys& keys)
 {
-    std::error_code ignored;
-    fs::remove(keyFileFor(account), ignored);
+    static_cast<void>(fs::remove(keyFileFor(account)));
     return serveDestinationFor(account, keys);
 }
 
@@ -333,8 +332,7 @@ void ServerSide::forget(const std::string& account)
     }
     destinations_->forget(account);
     storage_->forgetUser(account);
-    std::error_code ignored;
-    fs::remove(keyFileFor(account), ignored);
+    static_cast<void>(fs::remove(keyFileFor(account)));
 }
 
 }  // namespace bazarish::bot

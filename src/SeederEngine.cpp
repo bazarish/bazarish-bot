@@ -5,7 +5,6 @@
 
 #include <bazarish/Clock.hpp>
 #include <bazarish/I2p.hpp>
-#include <bazarish/I2pAddress.hpp>
 #include <bazarish/Log.hpp>
 
 #include <nlohmann/json.hpp>
@@ -21,11 +20,6 @@ namespace i2p = bazarish::i2p;
 
 namespace {
 
-std::string hostOf(const Bytes& keys)
-{
-    return plainLeaseSetHost(i2p::Keys::fromBlob(keys).publicBase64());
-}
-
 int percentOf(const i2p::TorrentState& state)
 {
     if (state.length == 0) {
@@ -33,6 +27,17 @@ int percentOf(const i2p::TorrentState& state)
     }
     const std::uint64_t have = state.length - std::min(state.left, state.length);
     return static_cast<int>(have * client::kFullPercent / state.length);
+}
+
+bool seedableKeys(const Bytes& keys)
+{
+    try {
+        (void)i2p::Keys::fromBlob(keys);
+        return true;
+    } catch (const std::exception& error) {
+        log::warn("seeder: a file came with keys that are not a destination: {}", error.what());
+        return false;
+    }
 }
 
 bool heldUntilLater(const SeedFile& file, const std::int64_t nowMs)
@@ -90,20 +95,36 @@ void SeederEngine::stop()
     if (pump_.joinable()) {
         pump_.join();
     }
-    const std::lock_guard<std::mutex> lock(mutex_);
-    for (const auto& [fingerprint, hosted] : hosts_) {
-        hosted.host->stop();
+    std::map<FileKey, Hosted> hosts;
+    std::vector<FileKey> doomed;
+    std::set<std::string> forgotten;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        hosts = std::exchange(hosts_, {});
+        doomed = std::exchange(doomed_, {});
+        forgotten = std::exchange(forgotten_, {});
     }
-    hosts_.clear();
-    try {
-        for (const FileKey& file : std::exchange(doomed_, {})) {
-            dropData(file);
+    for (const auto& [file, hosted] : hosts) {
+        try {
+            hosted.host->stop();
+        } catch (const std::exception& error) {
+            log::warn("seeder: the host of {} for {} did not stop: {}", file.second, log::redact(file.first),
+                error.what());
         }
-        for (const std::string& fingerprint : std::exchange(forgotten_, {})) {
+    }
+    for (const FileKey& file : doomed) {
+        try {
+            fs::remove_all(dataDir(file.first) / file.second);
+        } catch (const std::exception& error) {
+            log::warn("seeder: {} of {} stays on disk: {}", file.second, log::redact(file.first), error.what());
+        }
+    }
+    for (const std::string& fingerprint : forgotten) {
+        try {
             fs::remove_all(userDir(fingerprint));
+        } catch (const std::exception& error) {
+            log::warn("seeder: the files of {} stay on disk: {}", log::redact(fingerprint), error.what());
         }
-    } catch (const std::exception& error) {
-        log::warn("seeder: files stay on disk: {}", error.what());
     }
 }
 
@@ -190,7 +211,6 @@ SeederUser SeederEngine::userLocked(const std::string& fingerprint)
     user.service = config.autoAccept ? client::SeederService::eActive : client::SeederService::ePending;
     user.quota = config.defaultQuota;
     user.fileLimit = config.defaultFileLimit;
-    user.keys = i2p::Keys::generate().blob();
     user.since = clock_();
     store_.putUser(user);
     headerNews_.insert(fingerprint);
@@ -203,7 +223,7 @@ void SeederEngine::seedLocked(const SeederUser& user, const client::IncomingMess
     const client::SeedRequest request = client::seedRequestFromJson(nlohmann::json::parse(message.seedJson));
     const i2p::TorrentMeta meta = i2p::readTorrentFile(request.torrentFile);
     const std::string infoHash = i2p::torrentHashText(meta.infoHash);
-    if (user.service != client::SeederService::eActive) {
+    if (user.service != client::SeederService::eActive || !seedableKeys(request.keys)) {
         newsLocked(user.fingerprint, {infoHash, client::SeedPhase::eRefused, 0, 0});
         return;
     }
@@ -231,7 +251,8 @@ void SeederEngine::seedLocked(const SeederUser& user, const client::IncomingMess
         until = std::min(*request.until, nowMs + kMaxSeedHoldMs);
     }
     store_.putFile(
-        SeedFile{user.fingerprint, infoHash, request.peers, charged, nowMs, nowMs, until}, request.torrentFile);
+        SeedFile{user.fingerprint, infoHash, request.peers, request.keys, charged, nowMs, nowMs, until},
+        request.torrentFile);
     headerNews_.insert(user.fingerprint);
     noteLocked(user.fingerprint, {infoHash, client::SeedPhase::eConnecting, 0, 0});
     dueLocked();
@@ -337,7 +358,6 @@ void SeederEngine::flushLocked(const std::string& fingerprint, Actions& actions)
     }
     client::SeederState state;
     state.service = user->service;
-    state.host = user->service == client::SeederService::eActive ? hostOf(user->keys) : std::string();
     state.used = store_.used(fingerprint);
     state.quota = user->quota;
     if (hasNews) {
@@ -349,7 +369,20 @@ void SeederEngine::flushLocked(const std::string& fingerprint, Actions& actions)
     }
     headerNews_.erase(fingerprint);
     outstanding_.insert(fingerprint);
-    actions.push_back([this, fingerprint, state]() { link_.tell(fingerprint, state); });
+    actions.push_back([this, fingerprint, state]() {
+        try {
+            link_.tell(fingerprint, state);
+        } catch (...) {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            outstanding_.erase(fingerprint);
+            headerNews_.insert(fingerprint);
+            auto& pending = news_[fingerprint];
+            for (const client::SeedFileState& file : state.files) {
+                pending.try_emplace(file.infoHash, file);
+            }
+            throw;
+        }
+    });
 }
 
 SeederEngine::Plan SeederEngine::planLocked(const std::int64_t nowMs)
@@ -376,16 +409,15 @@ SeederEngine::Plan SeederEngine::planLocked(const std::int64_t nowMs)
             if (files.empty()) {
                 continue;
             }
-            Served served{user.fingerprint, user.keys, {}, {}};
-            const auto hosted = hosts_.find(user.fingerprint);
-            const bool reopened = hosted == hosts_.end() || plan.closing.contains(user.fingerprint);
+            Served served{user.fingerprint, {}, {}};
+            const bool reopened = plan.closing.contains(user.fingerprint);
             for (const SeedFile& file : files) {
                 served.held.push_back(file.infoHash);
-                const bool added = !reopened && hosted->second.added.contains(file.infoHash)
-                    && !dropping.contains({user.fingerprint, file.infoHash});
+                const FileKey key{user.fingerprint, file.infoHash};
+                const bool added = !reopened && hosts_.contains(key) && !dropping.contains(key);
                 if (!added) {
                     served.toAdd[file.infoHash] = {store_.torrentFile(user.fingerprint, file.infoHash), file.peers,
-                        store_.resume(user.fingerprint, file.infoHash)};
+                        file.keys, store_.resume(user.fingerprint, file.infoHash)};
                 }
             }
             plan.served.push_back(std::move(served));
@@ -396,24 +428,50 @@ SeederEngine::Plan SeederEngine::planLocked(const std::int64_t nowMs)
     return plan;
 }
 
-void SeederEngine::closeHost(const std::string& fingerprint)
+void SeederEngine::closeHosts(const std::string& fingerprint)
 {
-    const auto found = hosts_.find(fingerprint);
-    if (found == hosts_.end()) {
-        return;
+    for (auto hosted = hosts_.begin(); hosted != hosts_.end();) {
+        if (hosted->first.first != fingerprint) {
+            ++hosted;
+            continue;
+        }
+        const std::shared_ptr<i2p::TorrentHost> host = hosted->second.host;
+        const std::string infoHash = hosted->first.second;
+        hosted = hosts_.erase(hosted);
+        try {
+            host->stop();
+        } catch (const std::exception& error) {
+            log::warn("seeder: the host of {} for {} did not stop: {}", infoHash, log::redact(fingerprint),
+                error.what());
+        }
     }
-    found->second.host->stop();
-    hosts_.erase(found);
+}
+
+bool SeederEngine::heldLocked(const FileKey& file) const
+{
+    const std::vector<SeedFile> files = store_.files(file.first);
+    return std::any_of(
+        files.begin(), files.end(), [&](const SeedFile& held) { return held.infoHash == file.second; });
+}
+
+bool SeederEngine::hostsAny(const std::string& fingerprint) const
+{
+    return std::any_of(
+        hosts_.begin(), hosts_.end(), [&](const auto& hosted) { return hosted.first.first == fingerprint; });
 }
 
 void SeederEngine::dropData(const FileKey& file)
 {
-    const auto hosted = hosts_.find(file.first);
-    if (hosted != hosts_.end() && hosted->second.added.contains(file.second)) {
-        hosted->second.added.erase(file.second);
-        hosted->second.uploaded.erase(file.second);
-        hosted->second.host->remove(i2p::torrentHashFromText(file.second), true);
-        return;
+    if (const auto hosted = hosts_.find(file); hosted != hosts_.end()) {
+        const std::shared_ptr<i2p::TorrentHost> host = hosted->second.host;
+        hosts_.erase(hosted);
+        try {
+            host->remove(i2p::torrentHashFromText(file.second), false);
+        } catch (...) {
+            host->stop();
+            throw;
+        }
+        host->stop();
     }
     fs::remove_all(dataDir(file.first) / file.second);
 }
@@ -435,17 +493,17 @@ std::optional<SeederEngine::Polled> SeederEngine::serve(const Served& served)
 {
     const std::string& fingerprint = served.fingerprint;
     try {
-        auto hosted = hosts_.find(fingerprint);
-        if (hosted == hosts_.end()) {
+        if (!hostsAny(fingerprint)) {
             sweepStrays(fingerprint, served.held);
-            hosted = hosts_
-                         .emplace(fingerprint,
-                             Hosted{link_.openHost(served.keys), {}, {}})
-                         .first;
         }
         Polled polled{fingerprint, {}, {}, {}};
         for (const auto& [infoHash, wanted] : served.toAdd) {
+            const FileKey key{fingerprint, infoHash};
             try {
+                if (const auto stale = hosts_.find(key); stale != hosts_.end()) {
+                    stale->second.host->stop();
+                    hosts_.erase(stale);
+                }
                 i2p::TorrentAdd add;
                 add.torrentFile = wanted.torrentFile;
                 add.infoHash = i2p::torrentHashFromText(infoHash);
@@ -453,21 +511,31 @@ std::optional<SeederEngine::Polled> SeederEngine::serve(const Served& served)
                 add.peers = wanted.peers;
                 add.have = wanted.have;
                 fs::create_directories(add.dataDir);
-                hosted->second.host->add(add);
-                hosted->second.added.insert(infoHash);
+                const std::shared_ptr<i2p::TorrentHost> host = link_.openHost(wanted.keys);
+                try {
+                    host->add(add);
+                } catch (...) {
+                    host->stop();
+                    throw;
+                }
+                hosts_.emplace(key, Hosted{host, 0});
                 polled.added.insert(infoHash);
             } catch (const std::exception& error) {
                 log::warn("seeder: {} of {} is not seeded yet: {}", infoHash, log::redact(fingerprint), error.what());
             }
         }
-        for (i2p::TorrentState& state : hosted->second.host->states()) {
-            const std::string infoHash = i2p::torrentHashText(state.infoHash);
-            std::uint64_t& uploaded = hosted->second.uploaded[infoHash];
-            if (state.uploaded > uploaded) {
-                polled.uploading.insert(infoHash);
+        for (auto& [key, hosted] : hosts_) {
+            if (key.first != fingerprint) {
+                continue;
             }
-            uploaded = state.uploaded;
-            polled.states[infoHash] = std::move(state);
+            for (i2p::TorrentState& state : hosted.host->states()) {
+                const std::string infoHash = i2p::torrentHashText(state.infoHash);
+                if (state.uploaded > hosted.uploaded) {
+                    polled.uploading.insert(infoHash);
+                }
+                hosted.uploaded = state.uploaded;
+                polled.states[infoHash] = std::move(state);
+            }
         }
         return polled;
     } catch (const std::exception& error) {
@@ -480,18 +548,18 @@ void SeederEngine::applyLocked(const Polled& polled, const std::int64_t nowMs, A
 {
     const std::string& fingerprint = polled.fingerprint;
     const std::optional<SeederUser> user = store_.user(fingerprint);
-    const auto hosted = hosts_.find(fingerprint);
-    if (!user.has_value() || user->service != client::SeederService::eActive || hosted == hosts_.end()) {
+    if (!user.has_value() || user->service != client::SeederService::eActive) {
         return;
     }
     for (const std::string& infoHash : polled.added) {
         dialedAt_[{fingerprint, infoHash}] = nowMs;
     }
-    const std::shared_ptr<i2p::TorrentHost> host = hosted->second.host;
     for (const SeedFile& file : store_.files(fingerprint)) {
-        if (!hosted->second.added.contains(file.infoHash)) {
+        const auto hosted = hosts_.find({fingerprint, file.infoHash});
+        if (hosted == hosts_.end()) {
             continue;
         }
+        const std::shared_ptr<i2p::TorrentHost> host = hosted->second.host;
         if (polled.uploading.contains(file.infoHash)) {
             store_.wantFile(fingerprint, file.infoHash, nowMs);
         }
@@ -531,19 +599,31 @@ void SeederEngine::tick()
         const std::lock_guard<std::mutex> lock(mutex_);
         plan = planLocked(nowMs);
     }
-    try {
-        for (const std::string& fingerprint : plan.closing) {
-            closeHost(fingerprint);
-        }
-        for (const FileKey& file : plan.doomed) {
+    for (const std::string& fingerprint : plan.closing) {
+        closeHosts(fingerprint);
+    }
+    for (const FileKey& file : plan.doomed) {
+        try {
             dropData(file);
+        } catch (const std::exception& error) {
+            log::warn("seeder: {} of {} stays on disk: {}", file.second, log::redact(file.first), error.what());
+            const std::lock_guard<std::mutex> lock(mutex_);
+            if (!heldLocked(file)) {
+                doomed_.push_back(file);
+            }
         }
-        for (const std::string& fingerprint : plan.forgotten) {
-            closeHost(fingerprint);
+    }
+    for (const std::string& fingerprint : plan.forgotten) {
+        closeHosts(fingerprint);
+        try {
             fs::remove_all(userDir(fingerprint));
+        } catch (const std::exception& error) {
+            log::warn("seeder: the files of {} stay on disk: {}", log::redact(fingerprint), error.what());
+            const std::lock_guard<std::mutex> lock(mutex_);
+            if (!store_.user(fingerprint).has_value()) {
+                forgotten_.insert(fingerprint);
+            }
         }
-    } catch (const std::exception& error) {
-        log::warn("seeder: files stay on disk: {}", error.what());
     }
     std::vector<Polled> polled;
     for (const Served& served : plan.served) {
@@ -591,8 +671,6 @@ std::vector<SeederUserView> SeederEngine::users() const
     for (const SeederUser& user : store_.users()) {
         SeederUserView view;
         view.user = user;
-        view.user.keys.clear();
-        view.host = hostOf(user.keys);
         view.used = store_.used(user.fingerprint);
         const std::vector<SeedFile> files = store_.files(user.fingerprint);
         view.files = files.size();

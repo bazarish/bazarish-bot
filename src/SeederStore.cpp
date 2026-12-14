@@ -10,10 +10,10 @@ namespace bazarish::bot {
 namespace {
 
 constexpr std::int64_t kConfigRow = 1;
-constexpr const char* kUserColumns = "fingerprint, service, quota, fileLimit, timerSeconds, keys, since";
-constexpr const char* kFileColumns = "fingerprint, infohash, peers, size, acceptedAt, wantedAt";
-constexpr const char* kHeldFileColumns = "f.fingerprint, f.infohash, f.peers, f.size, f.acceptedAt, f.wantedAt,"
-                                         " h.until IS NOT NULL, COALESCE(h.until, 0)";
+constexpr const char* kUserColumns = "fingerprint, service, quota, fileLimit, timerSeconds, since";
+constexpr const char* kFileColumns = "fingerprint, infohash, peers, keys, size, acceptedAt, wantedAt";
+constexpr const char* kHeldFileColumns = "f.fingerprint, f.infohash, f.peers, f.keys, f.size, f.acceptedAt,"
+                                         " f.wantedAt, h.until IS NOT NULL, COALESCE(h.until, 0)";
 
 std::int64_t asNumber(const std::uint64_t value)
 {
@@ -47,8 +47,7 @@ SeederUser readUser(const Statement& row)
     user.quota = asSize(row.number(2));
     user.fileLimit = asSize(row.number(3));
     user.timerSeconds = row.number(4);
-    user.keys = row.blob(5);
-    user.since = row.number(6);
+    user.since = row.number(5);
     return user;
 }
 
@@ -58,11 +57,12 @@ SeedFile readFile(const Statement& row)
     file.fingerprint = row.text(0);
     file.infoHash = row.text(1);
     file.peers = nlohmann::json::parse(row.text(2)).get<std::vector<std::string>>();
-    file.quotaBytes = asSize(row.number(3));
-    file.acceptedAt = row.number(4);
-    file.wantedAt = row.number(5);
-    if (row.number(6) != 0) {
-        file.until = row.number(7);
+    file.keys = row.blob(3);
+    file.quotaBytes = asSize(row.number(4));
+    file.acceptedAt = row.number(5);
+    file.wantedAt = row.number(6);
+    if (row.number(7) != 0) {
+        file.until = row.number(8);
     }
     return file;
 }
@@ -74,11 +74,18 @@ SeederStore::SeederStore(const std::filesystem::path& file)
 {
     database_.run("CREATE TABLE IF NOT EXISTS seeder_config (row INTEGER PRIMARY KEY,"
                   " autoAccept INTEGER NOT NULL, defaultQuota INTEGER NOT NULL, defaultFileLimit INTEGER NOT NULL)");
+    // Remove after 2026-12-24, once the deployed bots seed each file from the sender's destination.
+    if (Statement(database_, "SELECT 1 FROM pragma_table_info('seeder_users') WHERE name = 'keys'").step()) {
+        database_.run("ALTER TABLE seeder_users DROP COLUMN keys");
+        for (const char* const table : {"seeder_resume", "seeder_holds", "seeder_files"}) {
+            database_.run(std::string("DROP TABLE IF EXISTS ") + table);
+        }
+    }
     database_.run("CREATE TABLE IF NOT EXISTS seeder_users (fingerprint TEXT PRIMARY KEY,"
                   " service TEXT NOT NULL, quota INTEGER NOT NULL, fileLimit INTEGER NOT NULL,"
-                  " timerSeconds INTEGER NOT NULL, keys BLOB NOT NULL, since INTEGER NOT NULL)");
+                  " timerSeconds INTEGER NOT NULL, since INTEGER NOT NULL)");
     database_.run("CREATE TABLE IF NOT EXISTS seeder_files (fingerprint TEXT NOT NULL,"
-                  " infohash TEXT NOT NULL, torrent BLOB NOT NULL, peers TEXT NOT NULL,"
+                  " infohash TEXT NOT NULL, torrent BLOB NOT NULL, peers TEXT NOT NULL, keys BLOB NOT NULL,"
                   " size INTEGER NOT NULL, acceptedAt INTEGER NOT NULL, wantedAt INTEGER NOT NULL,"
                   " PRIMARY KEY (fingerprint, infohash))");
     database_.run("CREATE TABLE IF NOT EXISTS seeder_holds (fingerprint TEXT NOT NULL,"
@@ -140,14 +147,13 @@ std::optional<SeederUser> SeederStore::user(const std::string& fingerprint) cons
 void SeederStore::putUser(const SeederUser& user)
 {
     Statement upsert(database_,
-        std::string("INSERT OR REPLACE INTO seeder_users (") + kUserColumns + ") VALUES (?, ?, ?, ?, ?, ?, ?)");
+        std::string("INSERT OR REPLACE INTO seeder_users (") + kUserColumns + ") VALUES (?, ?, ?, ?, ?, ?)");
     upsert.bind(1, user.fingerprint);
     upsert.bind(2, client::seederServiceName(user.service));
     upsert.bind(3, asNumber(user.quota));
     upsert.bind(4, asLimitNumber(user.fileLimit));
     upsert.bind(5, user.timerSeconds);
-    upsert.bind(6, user.keys);
-    upsert.bind(7, user.since);
+    upsert.bind(6, user.since);
     (void)upsert.step();
 }
 
@@ -189,14 +195,15 @@ void SeederStore::putFile(const SeedFile& file, const Bytes& torrentFile)
 {
     Statement upsert(database_,
         std::string("INSERT OR REPLACE INTO seeder_files (") + kFileColumns
-            + ", torrent) VALUES (?, ?, ?, ?, ?, ?, ?)");
+            + ", torrent) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
     upsert.bind(1, file.fingerprint);
     upsert.bind(2, file.infoHash);
     upsert.bind(3, nlohmann::json(file.peers).dump());
-    upsert.bind(4, asNumber(file.quotaBytes));
-    upsert.bind(5, file.acceptedAt);
-    upsert.bind(6, file.wantedAt);
-    upsert.bind(7, torrentFile);
+    upsert.bind(4, file.keys);
+    upsert.bind(5, asNumber(file.quotaBytes));
+    upsert.bind(6, file.acceptedAt);
+    upsert.bind(7, file.wantedAt);
+    upsert.bind(8, torrentFile);
     (void)upsert.step();
     if (file.until.has_value()) {
         Statement hold(database_, "INSERT OR REPLACE INTO seeder_holds (fingerprint, infohash, until) VALUES (?, ?, ?)");
