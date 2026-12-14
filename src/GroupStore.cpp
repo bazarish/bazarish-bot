@@ -177,7 +177,7 @@ GroupStore::GroupStore(const std::filesystem::path& file)
                   " partOf TEXT NOT NULL)");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_post_offers (id TEXT PRIMARY KEY,"
                   " infohash TEXT NOT NULL, offer TEXT NOT NULL)");
-    // Remove after 2027-01-14, once the deployed bots have dropped the group's own DHT node.
+    // Remove after 2026-12-24, once the deployed bots have dropped the group's own DHT node.
     if (Statement(database_, "SELECT 1 FROM pragma_table_info('hosted_post_offers') WHERE name = 'seeders'").step()) {
         database_.run("ALTER TABLE hosted_post_offers DROP COLUMN seeders");
     }
