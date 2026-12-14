@@ -678,21 +678,22 @@ std::vector<SharedRoute> sharedRoutes()
                 const nlohmann::json body = bazarish::parseJson(call.body);
                 const std::string fingerprint = body.value("fingerprint", std::string());
                 const std::shared_ptr<SeederEngine> seeder = account.seeder();
-                const std::optional<client::SeederService> service = body.contains("service")
-                    ? std::optional(client::seederServiceFromName(body.at("service").get<std::string>()))
-                    : std::nullopt;
-                const std::optional<std::uint64_t> quota
-                    = body.contains("quota") ? std::optional(quotaOf(body.at("quota"))) : std::nullopt;
-                const std::optional<std::uint64_t> fileLimit
-                    = body.contains("fileLimit") ? std::optional(fileLimitOf(body.at("fileLimit"))) : std::nullopt;
-                if (service.has_value()) {
-                    seeder->setService(fingerprint, *service);
+                const bool hasService = body.contains("service");
+                const bool hasQuota = body.contains("quota");
+                const bool hasFileLimit = body.contains("fileLimit");
+                const client::SeederService service = hasService
+                    ? client::seederServiceFromName(body.at("service").get<std::string>())
+                    : client::SeederService{};
+                const std::uint64_t quota = hasQuota ? quotaOf(body.at("quota")) : 0;
+                const std::uint64_t fileLimit = hasFileLimit ? fileLimitOf(body.at("fileLimit")) : 0;
+                if (hasService) {
+                    seeder->setService(fingerprint, service);
                 }
-                if (quota.has_value()) {
-                    seeder->setQuota(fingerprint, *quota);
+                if (hasQuota) {
+                    seeder->setQuota(fingerprint, quota);
                 }
-                if (fileLimit.has_value()) {
-                    seeder->setFileLimit(fingerprint, *fileLimit);
+                if (hasFileLimit) {
+                    seeder->setFileLimit(fingerprint, fileLimit);
                 }
                 return http::jsonResponse(seederUsersJson(seeder->users()));
             }},
