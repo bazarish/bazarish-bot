@@ -31,8 +31,6 @@ add_library(bazarish_bot_lib STATIC
     src/Config.cpp
     src/HttpFace.cpp
     src/Admins.cpp
-    src/I2pFront.cpp
-    src/QrText.cpp
     src/Runtime.cpp
     src/Database.cpp
     src/FileRules.cpp
@@ -57,7 +55,7 @@ bazarish_stamp_version(bazarish_bot_lib)
 target_include_directories(bazarish_bot_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(bazarish_bot_lib PRIVATE ${SQLCIPHER_INCLUDE_DIR})
 target_link_libraries(bazarish_bot_lib PUBLIC
-    Bazarish::Client bazarish_catalog_node bazarish_server_lib bazarish_service_lib bazarish_facade_lib
+    Bazarish::Client bazarish_catalog_node bazarish_server_lib bazarish_service_lib bazarish_facade_lib bazarish_server_qr
     ICU::i18n ICU::uc ICU::data Threads::Threads)
 target_compile_options(bazarish_bot_lib PRIVATE -Wall -Wextra -Werror)
 

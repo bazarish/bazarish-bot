@@ -5,7 +5,7 @@
 #include "KeyboardRules.hpp"
 #include "PictureRules.hpp"
 #include "SystemInfo.hpp"
-#include "I2pFront.hpp"
+#include <I2pFront.hpp>
 #include "HostFiles.hpp"
 
 #include <BuildVersion.hpp>
@@ -887,7 +887,7 @@ int HttpFace::start()
         throw std::runtime_error("cannot open the loopback listener behind the management address");
     }
     const fs::path stateDir = runtime_.config().stateDir;
-    front_ = std::make_unique<I2pFront>(runtime_.sharedRouter(), I2pFront::keysAt(stateDir / kManageKeysFile),
+    front_ = std::make_unique<server::I2pFront>(runtime_.sharedRouter(), server::I2pFront::keysAt(stateDir / kManageKeysFile),
         runtime_.settings().privacy(), kManageLabel, innerPort);
     localToken_ = toHex(randomBytes(kLocalTokenBytes));
     writePrivateFile(stateDir / kLocalTokenFile, localToken_);
@@ -922,7 +922,7 @@ void HttpFace::openApiFront(const std::string& account, const i2p::Keys& keys)
     if (innerPort == 0) {
         throw std::runtime_error("cannot open the loopback listener behind the API address");
     }
-    opened.front = std::make_unique<I2pFront>(runtime_.sharedRouter(), keys, runtime_.settings().privacy(),
+    opened.front = std::make_unique<server::I2pFront>(runtime_.sharedRouter(), keys, runtime_.settings().privacy(),
         kApiLabel, innerPort);
     const std::lock_guard<std::mutex> lock(apiFrontsMutex_);
     apiFronts_[account] = std::move(opened);

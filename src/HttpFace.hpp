@@ -2,7 +2,7 @@
 #pragma once
 
 #include "Admins.hpp"
-#include "I2pFront.hpp"
+#include <I2pFront.hpp>
 #include "Runtime.hpp"
 
 #include <bazarish/HttpServer.hpp>
@@ -40,7 +40,7 @@ private:
 
     struct ApiFront {
         std::unique_ptr<http::Server> server;
-        std::unique_ptr<I2pFront> front;
+        std::unique_ptr<server::I2pFront> front;
     };
 
     void apiRoutes(http::Server& server, const std::string& onlyAccount);
@@ -67,7 +67,7 @@ private:
     service::PortalSession sessions_;
     std::unique_ptr<http::Server> server_;
     std::unique_ptr<http::Server> manageServer_;
-    std::unique_ptr<I2pFront> front_;
+    std::unique_ptr<server::I2pFront> front_;
     std::mutex apiAddressMutex_;
     std::mutex apiFrontsMutex_;
     std::map<std::string, ApiFront> apiFronts_;
