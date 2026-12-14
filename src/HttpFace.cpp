@@ -16,6 +16,7 @@
 #include <bazarish/HttpClient.hpp>
 #include <bazarish/HttpResponses.hpp>
 #include <bazarish/JsonRead.hpp>
+#include <bazarish/ManageHello.hpp>
 #include <bazarish/Log.hpp>
 #include <bazarish/Limits.hpp>
 #include <bazarish/Links.hpp>
@@ -1344,6 +1345,10 @@ void HttpFace::operatorRoutes(http::Server& server, const Face face)
             return failure(400, error.what());
         }
     };
+
+    server.get(kManageHelloPath, [](const http::Request&) {
+        return http::jsonResponse({{"kind", kManageKindBot}, {"version", kBuildVersion}});
+    });
 
     server.get("/ui/state", [this, face](const http::Request& request) {
         const std::optional<std::string> in = admitted(face, request);

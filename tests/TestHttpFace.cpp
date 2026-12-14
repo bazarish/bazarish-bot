@@ -8,6 +8,7 @@
 #include <AccountManager.hpp>
 #include <LoginSigner.hpp>
 
+#include <bazarish/ManageHello.hpp>
 #include <bazarish/AccountKind.hpp>
 #include <bazarish/Auth.hpp>
 #include <bazarish/Clock.hpp>
@@ -189,6 +190,9 @@ try {
         const int manage = face.managePort();
         const bazarish::Identity secondKey = bazarish::Identity::generate();
         CHECK(call(manage, "GET", "/").status == kNotFound);
+        const http::ClientResponse hello = call(manage, "GET", bazarish::kManageHelloPath);
+        CHECK(hello.status == kOk);
+        CHECK(bazarish::parseJson(hello.body).at("kind") == bazarish::kManageKindBot);
         CHECK(call(manage, "POST", "/ui/login").status == kNotFound);
         CHECK(call(manage, "GET", "/ui/admins", cookie).status == kUnauthorized);
         CHECK(call(manage, "GET", "/ui/admins", signedBy(operatorKey, "GET", "/ui/admins")).status == kOk);
