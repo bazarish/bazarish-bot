@@ -47,7 +47,6 @@ constexpr std::size_t kInfoHashHexChars = 40;
 constexpr std::size_t kKeyHexChars = 64;
 constexpr std::size_t kSha256HexChars = 64;
 constexpr std::uint64_t kBigFileBytes = 10 * 1024 * 1024;
-constexpr std::uint16_t kGroupDhtPort = 7001;
 
 struct Sent {
     std::string kind;
@@ -78,9 +77,6 @@ struct Fake {
     std::size_t batchCap = std::numeric_limits<std::size_t>::max();
     std::optional<Bytes> mediaBytes;
     int told = 0;
-    i2p::DhtNode dht{std::string(kB32Chars, 'n') + ".b32.i2p", kGroupDhtPort};
-    bool dhtDown = false;
-    std::vector<std::pair<std::string, std::string>> dhtPeers;
     std::vector<std::pair<std::string, std::string>> seedAsks;
     std::map<std::pair<std::string, std::string>, nlohmann::json> offers;
 
@@ -189,15 +185,6 @@ GroupLink linkFor(Fake& fake)
         return count;
     };
     link.media = [&fake](const std::string&, const std::string&) { return fake.mediaBytes; };
-    link.dhtNode = [&fake]() {
-        if (fake.dhtDown) {
-            throw std::runtime_error("no DHT here");
-        }
-        return fake.dht;
-    };
-    link.addDhtPeer = [&fake](const std::string& infoHash, const std::string& peer) {
-        fake.dhtPeers.emplace_back(infoHash, peer);
-    };
     link.askToSeed = [&fake](const std::string& peer, const std::string& infoHash) {
         fake.seedAsks.emplace_back(peer, infoHash);
     };
@@ -426,20 +413,17 @@ void checkFileOffers(const fs::path& dir)
         {"torrent", client::torrentTicketToJson(ticket)}}.dump();
     engine.onIncoming(post);
     pump(engine);
-    CHECK(fake.dhtPeers == (std::vector<std::pair<std::string, std::string>>{{ticket.infoHash, seeder}}));
     CHECK(fake.offers.count({ann, "f1"}) == 0);
     const auto relayed = fake.offers.find({bea, "f1"});
     CHECK(relayed != fake.offers.end());
     const client::TorrentTicket got = client::torrentTicketFromJson(relayed->second.at("torrent"));
-    CHECK(got.peers.empty() && got.key == ticket.key && got.infoHash == ticket.infoHash);
-    CHECK(got.dht && got.dht->host == fake.dht.host && got.dht->port == fake.dht.port);
+    CHECK(got.peers == ticket.peers && got.key == ticket.key && got.infoHash == ticket.infoHash);
     CHECK(relayed->second.at("name") == "big.bin");
 
     client::IncomingMessage ask = incoming(bea, client::kTypeFileSeed);
     ask.refId = ticket.infoHash;
     engine.onIncoming(ask);
     CHECK(fake.seedAsks == (std::vector<std::pair<std::string, std::string>>{{ann, ticket.infoHash}}));
-    CHECK(fake.dhtPeers.size() == 2);
     engine.onIncoming(ask);
     CHECK(fake.seedAsks.size() == 1);
     now += client::kAskSeedEveryMs;
@@ -451,19 +435,7 @@ void checkFileOffers(const fs::path& dir)
     engine.onIncoming(stranger);
     CHECK(fake.seedAsks.size() == 2);
 
-    ticket.peers.clear();
-    ticket.dht = fake.dht;
-    client::IncomingMessage passedOn = post;
-    passedOn.e2eId = "f2";
-    passedOn.fileOfferJson = nlohmann::json{{"name", "big.bin"}, {"size", kBigFileBytes},
-        {"sha256", std::string(kSha256HexChars, 'c')}, {"mime", "application/octet-stream"},
-        {"torrent", client::torrentTicketToJson(ticket)}}.dump();
-    engine.onIncoming(passedOn);
-    pump(engine);
-    CHECK(fake.offers.count({bea, "f2"}) == 0);
-
     const std::string beaSeeder = std::string(kB32Chars, 't') + ".b32.i2p";
-    ticket.dht.reset();
     ticket.peers = {beaSeeder};
     client::IncomingMessage forwarded = incoming(bea, "file");
     forwarded.e2eId = "f3";
@@ -474,10 +446,9 @@ void checkFileOffers(const fs::path& dir)
         {"torrent", client::torrentTicketToJson(ticket)}}.dump();
     engine.onIncoming(forwarded);
     pump(engine);
-    CHECK(fake.dhtPeers.back() == std::make_pair(ticket.infoHash, beaSeeder));
     const auto passedToAnn = fake.offers.find({ann, "f3"});
     CHECK(passedToAnn != fake.offers.end());
-    CHECK(client::torrentTicketFromJson(passedToAnn->second.at("torrent")).peers.empty());
+    CHECK(client::torrentTicketFromJson(passedToAnn->second.at("torrent")).peers == ticket.peers);
     now += client::kAskSeedEveryMs;
     ask = incoming(ann, client::kTypeFileSeed);
     ask.refId = ticket.infoHash;
@@ -489,18 +460,6 @@ void checkFileOffers(const fs::path& dir)
     now += client::kAskSeedEveryMs;
     engine.onIncoming(ask);
     CHECK(fake.seedAsks.back() == std::make_pair(ann, ticket.infoHash));
-
-    fake.dhtDown = true;
-    fake.mediaBytes = Bytes{0x01};
-    fake.forget();
-    client::IncomingMessage stale = post;
-    stale.e2eId = "f4";
-    engine.onIncoming(stale);
-    pump(engine);
-    CHECK(fake.offers.count({bea, "f4"}) == 0);
-    CHECK(fake.take("tell", ann).size() == 1);
-    fake.dhtDown = false;
-    fake.mediaBytes.reset();
 }
 
 }  // namespace

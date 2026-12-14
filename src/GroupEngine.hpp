@@ -52,8 +52,6 @@ struct GroupLink {
     std::function<void(const std::string& peer)> withdraw;
     std::function<std::size_t(const std::vector<client::RelayedPost>& posts)> fitting;
     std::function<std::optional<Bytes>(const std::string& id, const std::string& type)> media;
-    std::function<bazarish::i2p::DhtNode()> dhtNode;
-    std::function<void(const std::string& infoHash, const std::string& peer)> addDhtPeer;
     std::function<void(const std::string& peer, const std::string& infoHash)> askToSeed;
 };
 
@@ -99,7 +97,6 @@ private:
     struct Prefetched {
         std::optional<Bytes> media;
         std::optional<nlohmann::json> offer;
-        std::optional<bazarish::i2p::DhtNode> dht;
         bool fits = false;
         std::string offeredName;
     };
@@ -119,8 +116,7 @@ private:
     void excludeLocked(const std::string& fingerprint, Actions& actions);
     void blockLocked(const std::string& fingerprint, Actions& actions);
     void deletePostLocked(const std::string& id);
-    void askSeedLocked(const std::string& infoHash, const Prefetched& prefetched, Actions& actions);
-    std::optional<bazarish::i2p::DhtNode> openDht();
+    void askSeedLocked(const std::string& infoHash, Actions& actions);
     void tellLocked(const std::string& peer, Copy key, const std::vector<std::string>& values,
         Actions& actions, const client::InlineKeyboard& keyboard = {});
     void sayLocked(const std::string& peer, const std::string& words, Actions& actions,
