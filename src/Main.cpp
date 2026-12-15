@@ -88,8 +88,15 @@ int printInvite(const bazarish::bot::Config& config)
     request.body = "{}";
     const bazarish::http::ClientResponse answer
         = bazarish::http::request(config.listenHost, config.listenPort, request, {});
+    if (answer.status == 0) {
+        std::fprintf(stderr,
+            "no bot host answers at %s:%d (%s): --invite asks the running host for a link and does not start one;\n"
+            "start the bazarish-bot service with this config first, then run --invite again\n",
+            config.listenHost.c_str(), config.listenPort, answer.error.c_str());
+        return 1;
+    }
     if (answer.status != kHttpOk) {
-        std::fprintf(stderr, "the host did not make an invite: %s %s\n", answer.error.c_str(), answer.body.c_str());
+        std::fprintf(stderr, "the host did not make an invite: %d %s\n", answer.status, answer.body.c_str());
         return 1;
     }
     const nlohmann::json made = nlohmann::json::parse(answer.body);

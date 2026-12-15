@@ -62,7 +62,9 @@ The embedded router is always built in and carries every account in the
 daemon; a daemon that borrows a router already running on the host over SAM
 says so in its interface.
 
-An invitation for an administrator, valid once and for ten minutes:
+An invitation for an administrator, valid once and for ten minutes, is made by
+the running host: `--invite` asks it over `listen` and does not start a host of
+its own, so the service runs first with the same config:
 
 ```
 sudo -u bazarish /usr/lib/bazarish-bot/bazarish-bot --config /etc/bazarish/bot.json --invite

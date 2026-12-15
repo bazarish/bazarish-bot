@@ -73,7 +73,7 @@ std::string contentOf(const catalog::ListingBody& body)
     const std::string text = nlohmann::json({{"kind", catalog::kindName(body.kind)}, {"name", body.name},
         {"about", body.about}, {"invite", body.invite}, {"aliases", aliases}})
                                  .dump();
-    return toHex(sha256(Bytes(text.begin(), text.end())));
+    return toHex(keyDigest(Bytes(text.begin(), text.end())));
 }
 
 i2p::EndpointConfig senderEndpoint()
