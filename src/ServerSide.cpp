@@ -257,7 +257,7 @@ std::string ServerSide::serveDestinationFor(
         destinationExpires_[account] = delegated.transientExpires();
     }
     destinations_->provision(account, toBase64(delegated.blob()), delegated.transientExpires(),
-        textOf(keys.sealingPem), textOf(keys.signingPem));
+        textOf(keys.sealingPem));
     return destinations_->assignmentFor(account, nowSeconds()).dest;
 }
 
