@@ -869,6 +869,11 @@ std::string HttpFace::manageAddress() const
     return front_->address();
 }
 
+std::string HttpFace::manageKeyFingerprint() const
+{
+    return manageKey_->identity.fingerprint();
+}
+
 int HttpFace::start()
 {
     http::Server::Options options;
@@ -878,15 +883,21 @@ int HttpFace::start()
     options.hosts = answeredHosts(runtime_.config());
     server_ = std::make_unique<http::Server>(options);
 
+    const fs::path stateDir = runtime_.config().stateDir;
+    manageKey_ = std::make_shared<const peer::NodeKey>(peer::loadOrMakeNodeKey(stateDir / kManageNodeKeyFile));
+    http::Server::Options routes;
+    routes.listen = false;
+    manageRoutes_ = std::make_unique<http::Server>(routes);
+    manageRoutes_->start();
     http::Server::Options inner;
     inner.port = 0;
     manageServer_ = std::make_unique<http::Server>(inner);
+    peer::serve(*manageServer_, [key = manageKey_] { return key; }, *manageRoutes_);
     const int innerPort = manageServer_->start();
     managePort_ = innerPort;
     if (innerPort == 0) {
         throw std::runtime_error("cannot open the loopback listener behind the management address");
     }
-    const fs::path stateDir = runtime_.config().stateDir;
     front_ = std::make_unique<server::I2pFront>(runtime_.sharedRouter(), server::I2pFront::keysAt(stateDir / kManageKeysFile),
         runtime_.settings().privacy(), kManageLabel, innerPort);
     localToken_ = toHex(randomBytes(kLocalTokenBytes));
@@ -895,8 +906,8 @@ int HttpFace::start()
     apiRoutes(*server_, std::string());
     operatorRoutes(*server_, Face::eBrowser);
     accountRoutes(*server_, Face::eBrowser);
-    operatorRoutes(*manageServer_, Face::eI2p);
-    accountRoutes(*manageServer_, Face::eI2p);
+    operatorRoutes(*manageRoutes_, Face::eI2p);
+    accountRoutes(*manageRoutes_, Face::eI2p);
     for (const Runtime::Summary& summary : runtime_.accounts()) {
         const std::string keys = runtime_.settings().apiKeys(summary.id);
         if (!keys.empty()) {
@@ -1000,6 +1011,9 @@ void HttpFace::stop()
     if (manageServer_) {
         manageServer_->stop();
         manageServer_.reset();
+    }
+    if (manageRoutes_) {
+        manageRoutes_->stop();
     }
     if (server_) {
         server_->stop();
@@ -1388,7 +1402,7 @@ void HttpFace::operatorRoutes(http::Server& server, const Face face)
     server.post("/ui/admins/invites", [this, operatorOnly, face](const http::Request& request) {
         const auto invite = [this](const http::Request&) {
             const Admins::Invite made = admins_.invite(nowSeconds());
-            const std::string link = manageLink(kBotHostKind, front_->address(), made.secret);
+            const std::string link = manageLink(kBotHostKind, front_->address(), manageKeyFingerprint(), made.secret);
             return http::jsonResponse({{"link", link}, {"expiresAt", made.expiresAt}, {"qr", qr::svg(link)}});
         };
         if (face == Face::eBrowser && !localToken_.empty() && request.header(kLocalHeader) == localToken_) {
@@ -1446,7 +1460,7 @@ void HttpFace::operatorRoutes(http::Server& server, const Face face)
                 {"samPort", settings.samPort()},
                 {"privacy", std::string(privacyName(settings.privacy()))},
                 {"transit", i2p::confOption(runtime_.i2pDirectory(), kRouterRole, "notransit") != "true"},
-                {"manageAddress", front_->address()},
+                {"manageAddress", peer::formatAddress(peer::Address{front_->address(), manageKeyFingerprint()})},
                 {"listen", runtime_.config().listenHost + ":" + std::to_string(runtime_.config().listenPort)},
             });
         });

@@ -7,6 +7,7 @@
 
 #include <bazarish/HttpServer.hpp>
 #include <bazarish/PortalSession.hpp>
+#include <bazarish/SealedPeer.hpp>
 #include <bazarish/WebAssets.hpp>
 
 #include <nlohmann/json.hpp>
@@ -31,6 +32,7 @@ public:
     int start();
     int managePort() const { return managePort_; }
     std::string manageAddress() const;
+    std::string manageKeyFingerprint() const;
     void stop();
     void onRestoreReady(std::function<void()> restore) { restoreReady_ = std::move(restore); }
     void onRestartAsked(std::function<void()> restart) { restartAsked_ = std::move(restart); }
@@ -66,6 +68,8 @@ private:
     WebAssets assets_;
     service::PortalSession sessions_;
     std::unique_ptr<http::Server> server_;
+    std::shared_ptr<const peer::NodeKey> manageKey_;
+    std::unique_ptr<http::Server> manageRoutes_;
     std::unique_ptr<http::Server> manageServer_;
     std::unique_ptr<server::I2pFront> front_;
     std::mutex apiAddressMutex_;
