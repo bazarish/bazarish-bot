@@ -582,7 +582,8 @@ std::vector<Bytes> CatalogHost::proveAliases(catalog::ListingBody& body, const s
     if (body.aliases.empty()) {
         return answers;
     }
-    const registry::RegistryLink link = client::registryLinkOverI2p(router_, settings_.privacy(), kLabel);
+    const registry::RegistryLink link
+        = client::registryLinkOverI2p(router_, settings_.privacy(), kLabel, client::registryFloorIn(dir_));
     const Descriptor own = parseDescriptor(body.invite);
     std::vector<AliasQuery> proven;
     for (const AliasQuery& alias : body.aliases) {
