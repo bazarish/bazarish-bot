@@ -20,6 +20,7 @@
 #include <bazarish/Log.hpp>
 #include <bazarish/Limits.hpp>
 #include <bazarish/Links.hpp>
+#include <bazarish/ManageLink.hpp>
 #include <bazarish/PrivateFile.hpp>
 #include <bazarish/Portal.hpp>
 
@@ -1387,7 +1388,7 @@ void HttpFace::operatorRoutes(http::Server& server, const Face face)
     server.post("/ui/admins/invites", [this, operatorOnly, face](const http::Request& request) {
         const auto invite = [this](const http::Request&) {
             const Admins::Invite made = admins_.invite(nowSeconds());
-            const std::string link = webLink(std::string(kBotHostKind) + "d=" + front_->address() + "&i=" + made.secret);
+            const std::string link = manageLink(kBotHostKind, front_->address(), made.secret);
             return http::jsonResponse({{"link", link}, {"expiresAt", made.expiresAt}, {"qr", qr::svg(link)}});
         };
         if (face == Face::eBrowser && !localToken_.empty() && request.header(kLocalHeader) == localToken_) {

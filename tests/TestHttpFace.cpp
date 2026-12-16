@@ -208,9 +208,9 @@ try {
         const nlohmann::json invite = bazarish::parseJson(
             call(port, "POST", "/ui/admins/invites", {{"X-Bazarish-Local", token}}).body);
         const std::string link = invite.at("link").get<std::string>();
-        CHECK(link.starts_with("https://bazari.sh/#bots?d=" + face.manageAddress() + "&i="));
+        CHECK(link.starts_with("https://bazari.sh/#bots?v=1&dest=" + face.manageAddress() + "&invite="));
         CHECK(invite.at("qr").get<std::string>().starts_with("<svg"));
-        const std::string inviteSecret = link.substr(link.find("&i=") + std::string("&i=").size());
+        const std::string inviteSecret = link.substr(link.find("&invite=") + std::string("&invite=").size());
         const std::string join = nlohmann::json{{"invite", inviteSecret}}.dump();
         CHECK(call(manage, "POST", "/ui/admins/join", {}, join).status == kForbidden);
         CHECK(call(manage, "POST", "/ui/admins/join", signedBy(secondKey, "POST", "/ui/admins/join", join), join)

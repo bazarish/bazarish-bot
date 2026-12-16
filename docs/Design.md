@@ -207,7 +207,7 @@ The desktop client reaches the host over the management address; a browser
 reaches the web interface. Both call the same routes and get the same answers.
 
 An administrator is added by invitation: `POST /ui/admins/invites` returns a
-link `https://bazari.sh/#bots?d=<management address>&i=<secret>` and its QR
+link `https://bazari.sh/#bots?v=1&dest=<management address>&invite=<secret>` and its QR
 code. The secret works once and for ten minutes; the client that opens the link
 signs `POST /ui/admins/join` with its account key, and that key is added to the
 list. An administrator removes any other; nobody removes themselves.
