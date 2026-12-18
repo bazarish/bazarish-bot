@@ -185,6 +185,38 @@ try {
         CHECK(!runtime.settings().keepsHistory(id));
         CHECK(says(call(port, "POST", base, cookie, R"({"action":"nothing"})"), kBadRequest,
             "history"));
+
+        const std::string aliases = base + "/aliases";
+        const nlohmann::json priced
+            = nlohmann::json::parse(call(port, "POST", aliases, cookie, R"({"price":"bazar"})").body);
+        CHECK(priced.at("usd").get<std::uint64_t>() > 0);
+        CHECK(nlohmann::json::parse(call(port, "POST", aliases, cookie, R"({"price":"ba zar"})").body)
+                  .at("problem")
+            == "chars");
+        CHECK(nlohmann::json::parse(call(port, "POST", aliases, cookie, R"({"price":"bazar-"})").body)
+                  .at("problem")
+            == "word");
+        CHECK(nlohmann::json::parse(call(port, "POST", aliases, cookie, R"({"qr":"monero:4abc"})").body)
+                  .at("svg")
+                  .get<std::string>()
+                  .starts_with("<svg"));
+        CHECK(says(call(port, "POST", aliases, cookie, R"({"action":"fly"})"), kBadRequest,
+            "unknown alias action"));
+        CHECK(says(call(port, "POST", aliases, cookie, R"({"action":"buy","subject":"ba zar"})"),
+            kBadRequest, "Latin letters"));
+        CHECK(says(call(port, "POST", aliases, cookie, R"({"action":"offer","subject":"bazar"})"),
+            kBadRequest, "code"));
+        CHECK(says(call(port, "POST", aliases, cookie, R"({"action":"tokens.give"})"), kBadRequest,
+            "usd"));
+        CHECK(says(call(port, "POST", aliases, cookie, R"({"action":"buy","subject":"bazar"})"),
+            kBadRequest, "not open"));
+        CHECK(says(call(port, "POST", aliases, cookie, R"({"xmr":{"deposit":"d","usd":10}})"),
+            kBadRequest, "not been read"));
+        CHECK(says(call(port, "POST", aliases, cookie, R"({"nothing":true})"), kBadRequest,
+            "starts a wallet action"));
+        const nlohmann::json idle = nlohmann::json::parse(call(port, "GET", aliases, cookie).body);
+        CHECK(idle.at("busy") == "");
+        CHECK(!idle.contains("wallet"));
         CHECK(call(port, "POST", "/ui/logout", cookie).status == kOk);
         CHECK(call(port, "GET", base + "/messages?peer=p", cookie).status == kUnauthorized);
 

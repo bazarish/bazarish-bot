@@ -574,6 +574,22 @@ body.centred {
     margin-left: 0.5rem;
 }
 
+.row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+.row-actions > .btn-copy + .btn-copy {
+    margin-left: 0;
+}
+
+.row-detail {
+    padding: 0.6rem 0.9rem 0.9rem;
+    border-bottom: 1px solid var(--bz-line);
+}
+
 .row > .row-button {
     align-self: stretch;
     min-height: 0;

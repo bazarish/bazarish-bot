@@ -24,6 +24,14 @@ const kEventWaitSeconds = 45;
 const kRetryMs = 3000;
 const kSaidShownMs = 1600;
 const kAliasSigil = "!";
+const kAliasIdlePollMs = 5000;
+const kDepositCheckMs = 30000;
+const kDefaultDepositUsd = 10;
+const kTrocadorPayUrl = "https://trocador.app/anonpay/?ticker_to=xmr&network_to=Mainnet";
+const kTrocadorRef = "NkGyQ90sT4";
+const kClockDigits = 2;
+const kDateChars = 10;
+const kShortAddressChars = 16;
 // i2pd serves its HTTP proxy here by default.
 const kI2pHttpProxy = "http://127.0.0.1:4444";
 const kKinds = [
@@ -924,90 +932,551 @@ async function viewContacts() {
     return view;
 }
 
-function aliasTerm(alias) {
-    return t("renews %1", new Date(alias.renewAfter * 1000).toLocaleDateString());
+function aliasFull(alias) {
+    return alias.alias + (alias.word ? "-" + alias.word : "");
 }
 
 function aliasState(alias) {
+    const until = t("until %1", new Date(alias.notAfter * kMsPerSecond).toISOString().slice(0, kDateChars));
     if (!alias.resolving) {
-        return t("answers nobody");
+        return until + ", " + t("answers nobody");
     }
-    return alias.live ? aliasTerm(alias) : t("pointing it here...");
+    return until + ", " + (alias.live ? t("leads here") : t("pointing it here..."));
+}
+
+function aliasProblemText(answer) {
+    if (answer.problem === "length") {
+        return t("An alias must be %1 to %2 characters long", answer.min, answer.max);
+    }
+    if (answer.problem === "chars") {
+        return t("An alias may contain only Latin letters and digits");
+    }
+    if (answer.problem === "word") {
+        return t("The word after the dash is 1 to %1 Latin letters and digits", answer.max);
+    }
+    return "";
+}
+
+function svgSource(svg) {
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+}
+
+async function showTextQr(text) {
+    const answer = await call("POST", base() + "/aliases", {qr: text});
+    showQr(svgSource(answer.svg));
+}
+
+function codeBox(code, note) {
+    const box = node("div", "block");
+    box.append(node("pre", "copy", code));
+    if (note) {
+        box.append(node("p", "hint", note));
+    }
+    const qr = node("button", "btn btn-quiet btn-copy", t("QR code"));
+    qr.type = "button";
+    qr.onclick = () => showTextQr(code);
+    box.append(qr);
+    decorateCopies(box);
+    return box;
+}
+
+function countdownText(until) {
+    const left = Math.max(0, until - Math.floor(Date.now() / kMsPerSecond));
+    return Math.floor(left / kSecondsPerMinute) + ":"
+        + String(left % kSecondsPerMinute).padStart(kClockDigits, "0");
+}
+
+function trocadorUrl(address) {
+    return kTrocadorPayUrl + "&address=" + encodeURIComponent(address) + "&ref=" + kTrocadorRef;
+}
+
+function moneroUri(address, xmr) {
+    return "monero:" + address + (xmr ? "?tx_amount=" + xmr : "");
+}
+
+function aliasDoneText(done) {
+    const usd = done.usd || 0;
+    const said = {
+        "point": t("Done"),
+        "deposit.open": t("Opened"),
+        "deposit.redeem": t("%1 USD taken", usd),
+        "deposit.remove": t("Deleted"),
+        "buy": t("Bought"),
+        "renew": t("Renewed"),
+        "accept": t("Taken"),
+        "tokens.take": t("%1 USD received", usd),
+        "gift.return": usd === 0 ? t("The code was already used") : t("%1 USD returned", usd),
+    };
+    return said[done.action] || "";
 }
 
 async function viewAliases() {
     const view = node("section", "view");
     view.append(node("h1", "view-title", t("Aliases")));
+    let state = await call("GET", base() + "/aliases");
+    let pending = null;
+    let chosenDeposit = "";
+    const askedQuote = {};
+    let lastDepositCheck = 0;
+    let buyUsd = 0;
 
+    const status = node("p", "hint");
+    const summary = node("article", "panel-box");
+    const balance = node("p", "view-title");
+    const shortNote = node("p", "hint");
+    summary.append(node("p", "block-title", t("Wallet")), balance, shortNote);
+
+    const mine = node("article", "panel-box");
+    mine.append(node("p", "block-title", t("My aliases")));
     const rows = node("div", "rows");
-    const outcome = node("p", "hint");
+    const checkNote = node("p", "hint");
     const check = node("button", "btn", t("Check aliases"));
+    const checkFooter = node("p", "form-footer");
+    checkFooter.append(check);
+    mine.append(rows, checkNote, checkFooter);
 
-    const draw = (state) => {
+    const buy = node("article", "panel-box");
+    buy.append(node("p", "block-title", t("Buy an alias")));
+    const buyName = node("input", "field");
+    buyName.type = "text";
+    buyName.placeholder = t("name or name-word");
+    const buyPrice = node("p", "hint");
+    const buyWallet = node("p", "hint");
+    const buyButton = node("button", "btn", t("Buy for one year"));
+    const buyFooter = node("p", "form-footer");
+    buyFooter.append(buyButton);
+    buy.append(node("label", "field-label", t("Alias, with a word after a dash if wanted")), buyName,
+        buyPrice, buyWallet, buyFooter);
+
+    const receive = node("article", "panel-box");
+    receive.append(node("p", "block-title", t("Receive an alias")));
+    const receiveName = node("input", "field");
+    receiveName.type = "text";
+    const receiveProblem = node("p", "hint");
+    const receiveCode = node("div");
+    const receiveMake = node("button", "btn", t("Make a receiving code"));
+    const receiveMakeFooter = node("p", "form-footer");
+    receiveMakeFooter.append(receiveMake);
+    const offerInput = node("input", "field");
+    offerInput.type = "text";
+    const takeAlias = node("button", "btn", t("Take the alias"));
+    const takeFooter = node("p", "form-footer");
+    takeFooter.append(takeAlias);
+    const receiveClosed = node("p", "hint", t("An alias is received into the wallet, it opens with the first deposit"));
+    receive.append(
+        node("p", "hint", t("Give the receiving code to the holder, take the alias with the offer code they return")),
+        receiveClosed,
+        node("label", "field-label", t("Alias to receive")), receiveName, receiveProblem, receiveMakeFooter,
+        receiveCode, node("label", "field-label", t("Offer code")), offerInput, takeFooter);
+
+    const wallet = node("article", "panel-box");
+    wallet.append(node("p", "block-title", t("Deposits")));
+    const walletIntro = node("p", "hint", t("The wallet is paid in Monero through a deposit address"));
+    const depositBox = node("div");
+    const depositUsd = node("input", "field");
+    depositUsd.type = "number";
+    depositUsd.min = "1";
+    depositUsd.value = String(kDefaultDepositUsd);
+    const depositPay = node("div");
+    const depositList = node("div", "rows");
+    const openDeposit = node("button", "btn", t("New deposit address"));
+    const depositsFull = node("p", "hint");
+    const openFooter = node("p", "form-footer");
+    openFooter.append(openDeposit);
+    wallet.append(walletIntro, depositBox, node("label", "field-label", t("Rate calculator")), depositUsd,
+        depositPay, depositList, depositsFull, openFooter);
+
+    const transfers = node("article", "panel-box");
+    transfers.append(node("p", "block-title", t("Send from the wallet")));
+    const sendSum = node("input", "field");
+    sendSum.type = "number";
+    sendSum.min = "1";
+    const sendButton = node("button", "btn", t("Make a code"));
+    const sendFooter = node("p", "form-footer");
+    sendFooter.append(sendButton);
+    const sentCode = node("div");
+    const takeCode = node("input", "field");
+    takeCode.type = "text";
+    const takeButton = node("button", "btn", t("Receive"));
+    const takeTokensFooter = node("p", "form-footer");
+    takeTokensFooter.append(takeButton);
+    const gifts = node("div", "rows");
+    const takeBlock = node("div", "block");
+    takeBlock.append(node("p", "block-title", t("Receive into the wallet")),
+        node("label", "field-label", t("Transfer code")), takeCode, takeTokensFooter);
+    const giftsBlock = node("div", "block");
+    giftsBlock.append(node("p", "block-title", t("Recent transfers")), gifts);
+    transfers.append(
+        node("p", "hint", t("The balance is handed over through a code. Whoever uses the code first receives it.")),
+        node("label", "field-label", t("Sum, USD")), sendSum, sendFooter, sentCode, takeBlock, giftsBlock);
+
+    const walletOf = () => state.wallet || {balanceUsd: undefined, deposits: [], gifts: [], ready: false};
+    const currentDeposit = () => {
+        const deposits = walletOf().deposits;
+        return deposits.find((deposit) => deposit.id === chosenDeposit) || deposits[0] || null;
+    };
+    const quoted = (deposit) => deposit !== null && deposit.quoteUntil !== undefined
+        && deposit.quoteUntil > Math.floor(Date.now() / kMsPerSecond);
+    const busy = () => state.busy !== "" || pending !== null;
+
+    const act = async (body, onDone) => {
+        status.textContent = "";
+        try {
+            state = await call("POST", base() + "/aliases", body);
+            pending = {action: body.action || "point", onDone};
+            draw();
+        } catch (error) {
+            showError(status, error);
+        }
+    };
+
+    const settle = () => {
+        if (pending === null || state.busy !== "" || !state.done || state.done.action !== pending.action) {
+            return;
+        }
+        const finished = pending;
+        pending = null;
+        if (!state.done.ok) {
+            if (finished.action !== "deposit.check") {
+                showError(status, new Error(state.done.error));
+            }
+            return;
+        }
+        status.textContent = aliasDoneText(state.done);
+        if (finished.onDone) {
+            finished.onDone(state.done);
+        }
+    };
+
+    const givingForms = {};
+    const givingFor = (alias) => {
+        if (givingForms[alias]) {
+            return givingForms[alias];
+        }
+        const giving = node("div", "row-detail");
+        giving.hidden = true;
+        const receiving = node("input", "field");
+        receiving.type = "text";
+        const offerCode = node("div");
+        const makeOffer = node("button", "btn", t("Make an offer code"));
+        makeOffer.onclick = () => {
+            if (receiving.value.trim() === "") {
+                return;
+            }
+            act({action: "offer", subject: alias, code: receiving.value.trim()}, (done) => {
+                offerCode.replaceChildren(codeBox(done.code));
+            });
+        };
+        const offerFooter = node("p", "form-footer");
+        offerFooter.append(makeOffer);
+        giving.append(node("p", "hint", t("Ask the receiver for a receiving code and make an offer code from it")),
+            node("label", "field-label", t("Receiving code")), receiving, offerFooter, offerCode);
+        givingForms[alias] = giving;
+        return giving;
+    };
+
+    const drawHeld = () => {
         rows.textContent = "";
         if (state.aliases.length === 0) {
-            rows.append(node("p", "empty", t("No alias is registered to this account")));
+            rows.append(node("p", "empty", t("No aliases yet")));
         }
         for (const alias of state.aliases) {
             const row = node("div", "row");
             const keys = node("span", "row-keys");
-            const name = node("span", "row-key", kAliasSigil + alias.alias);
-            name.dataset.copy = kAliasSigil + alias.alias;
+            const name = node("span", "row-key", kAliasSigil + aliasFull(alias));
+            name.dataset.copy = kAliasSigil + aliasFull(alias);
             keys.append(name, node("span", "row-dest", aliasState(alias)));
-            const tags = node("span", "row-tags");
-            if (alias.live) {
-                tags.append(node("span", "tag is-live", t("points here")));
-            }
-            row.append(keys, tags);
+            const actions = node("span", "row-actions");
+            row.append(keys, actions);
             const toggle = node("button", "btn btn-copy row-button",
                 alias.resolving ? t("Point nowhere") : t("Point here"));
-            toggle.onclick = async () => {
-                toggle.disabled = true;
-                try {
-                    draw(await call("POST", base() + "/aliases",
-                        {alias: alias.alias, resolving: !alias.resolving}));
-                } catch (error) {
-                    showError(outcome, error);
-                    toggle.disabled = false;
-                }
+            toggle.disabled = busy();
+            toggle.onclick = () => act({alias: alias.alias, resolving: !alias.resolving});
+            const renew = node("button", "btn btn-copy row-button", t("Renew for a year"));
+            renew.title = t("%1 USD a year", alias.priceUsd);
+            renew.disabled = busy() || walletOf().balanceUsd === undefined
+                || walletOf().balanceUsd < alias.priceUsd;
+            renew.onclick = () => act({action: "renew", subject: alias.alias});
+            const give = node("button", "btn btn-quiet btn-copy row-button", t("Give away"));
+            actions.append(toggle, renew, give);
+            const giving = givingFor(alias.alias);
+            give.onclick = () => {
+                giving.hidden = !giving.hidden;
             };
-            row.append(toggle);
-            rows.append(row);
+            rows.append(row, giving);
         }
         decorateCopies(rows);
         check.disabled = state.checking;
         check.textContent = state.checking ? t("Asking...") : t("Check aliases");
-        if (state.checked) {
-            outcome.textContent = state.checked.ok && state.aliases.length === 0
-                ? "" : state.checked.note;
+        checkNote.textContent = state.checked && !(state.checked.ok && state.aliases.length === 0)
+            ? state.checked.note : "";
+    };
+
+    const drawDeposit = () => {
+        const deposit = currentDeposit();
+        depositBox.textContent = "";
+        if (deposit === null) {
+            depositPay.textContent = "";
+            payAsked = "";
+            depositBox.append(node("p", "empty", t("No deposits yet")));
+            return;
+        }
+        depositBox.append(node("label", "field-label", t("Deposit address")));
+        const address = node("pre", "copy", deposit.address);
+        depositBox.append(address);
+        const qr = node("button", "btn btn-quiet btn-copy", t("QR code"));
+        qr.type = "button";
+        qr.onclick = () => showTextQr(moneroUri(deposit.address, ""));
+        const trocador = node("a", "hint", t("Pay with another cryptocurrency via %1", "Trocador"));
+        trocador.href = trocadorUrl(deposit.address);
+        trocador.target = "_blank";
+        trocador.rel = "noopener noreferrer";
+        depositBox.append(qr, trocador);
+        if (deposit.known) {
+            depositBox.append(node("p", "hint", t("Received: %1 USD", deposit.credited)));
+        } else if (deposit.failure) {
+            depositBox.append(node("p", "hint error-text", deposit.failure));
+        }
+        if (quoted(deposit)) {
+            depositBox.append(node("p", "hint",
+                t("1 XMR = %1 USD, fixed for %2", deposit.rateText, countdownText(deposit.quoteUntil))));
+        } else if (deposit.known) {
+            depositBox.append(node("p", "hint", t("Waiting for the registry's XMR/USD rate")));
+        }
+        if (deposit.known && deposit.takeable > 0) {
+            const take = node("button", "btn", t("Take %1 USD into the wallet", deposit.takeable));
+            take.disabled = busy();
+            take.onclick = () => act({action: "deposit.redeem", subject: deposit.id});
+            depositBox.append(take);
+            if (deposit.feeUsd > 0) {
+                depositBox.append(node("p", "hint", t("Less a one-time %1 USD for the wallet storage", deposit.feeUsd)));
+            }
+        }
+        decorateCopies(depositBox);
+        drawPay(deposit);
+    };
+
+    let payAsked = "";
+    const drawPay = async (deposit) => {
+        const usd = parseInt(depositUsd.value, 10) || 0;
+        if (!quoted(deposit) || usd <= 0) {
+            depositPay.textContent = "";
+            payAsked = "";
+            return;
+        }
+        const key = deposit.id + ":" + deposit.quoteUntil + ":" + usd;
+        if (key === payAsked) {
+            return;
+        }
+        payAsked = key;
+        try {
+            const answer = await call("POST", base() + "/aliases", {xmr: {deposit: deposit.id, usd}});
+            if (payAsked !== key || !answer.xmr) {
+                return;
+            }
+            depositPay.textContent = "";
+            const line = node("p", "hint", t("Send exactly %1 XMR to get %2 USD", answer.xmr, usd));
+            const qr = node("button", "btn btn-quiet btn-copy", t("QR code"));
+            qr.type = "button";
+            qr.onclick = () => showTextQr(moneroUri(deposit.address, answer.xmr));
+            depositPay.append(line, qr);
+            if (deposit.feeUsd > 0) {
+                depositPay.append(node("p", "hint",
+                    t("Including a one-time %1 USD for the wallet storage", deposit.feeUsd)));
+            }
+        } catch (error) {
+            showError(depositPay, error);
+        }
+    };
+    depositUsd.oninput = () => drawPay(currentDeposit());
+
+    const drawDeposits = () => {
+        const all = walletOf().deposits;
+        depositList.textContent = "";
+        if (all.length > 1) {
+            for (const deposit of all) {
+                const row = node("div", "row");
+                const keys = node("span", "row-keys");
+                keys.append(node("span", "row-key", deposit.address.slice(0, kShortAddressChars) + "..."),
+                    node("span", "row-dest", deposit.known ? t("Received: %1 USD", deposit.credited) : ""));
+                const pick = node("button", "btn btn-quiet btn-copy row-button", t("Select"));
+                pick.onclick = () => {
+                    chosenDeposit = deposit.id;
+                    draw();
+                };
+                const remove = node("button", "btn btn-quiet btn-copy row-button", t("Delete"));
+                remove.disabled = busy();
+                remove.onclick = () => {
+                    if (window.confirm(t("Delete the deposit?") + " "
+                        + t("Payments to this address will no longer show in the wallet."))) {
+                        act({action: "deposit.remove", subject: deposit.id});
+                    }
+                };
+                row.append(keys, pick, remove);
+                depositList.append(row);
+            }
+        }
+        const max = walletOf().maxDeposits || 0;
+        openDeposit.disabled = busy() || (max > 0 && all.length >= max);
+        depositsFull.textContent = max > 0 && all.length >= max ? t("At most %1 deposits", max) : "";
+    };
+
+    const drawGifts = () => {
+        gifts.textContent = "";
+        const all = walletOf().gifts;
+        giftsBlock.hidden = all.length === 0;
+        for (const gift of all) {
+            const row = node("div", "row");
+            row.append(node("span", "row-keys", t("%1 USD, valid until %2", gift.usd,
+                new Date(gift.until * kMsPerSecond).toISOString().slice(0, kDateChars))));
+            const show = node("button", "btn btn-quiet btn-copy row-button", t("Show the code"));
+            show.disabled = busy();
+            show.onclick = () => act({action: "gift.code", subject: gift.id}, (done) => {
+                sentCode.replaceChildren(codeBox(done.code, t("The code works once")));
+            });
+            const back = node("button", "btn btn-quiet btn-copy row-button", t("Return to the wallet"));
+            back.disabled = busy();
+            back.onclick = () => act({action: "gift.return", subject: gift.id});
+            row.append(show, back);
+            gifts.append(row);
         }
     };
 
-    const follow = () => poll(async () => {
-        const state = await call("GET", base() + "/aliases");
-        draw(state);
-        return state.checking;
-    });
+    const draw = () => {
+        settle();
+        const held = walletOf();
+        balance.textContent = held.balanceUsd === undefined ? "..." : t("%1 USD", held.balanceUsd);
+        shortNote.textContent = state.renewalShort ? t("The wallet does not cover the next renewal") : "";
+        buyWallet.textContent = held.balanceUsd === undefined ? "" : t("Wallet: %1 USD", held.balanceUsd);
+        receiveClosed.hidden = held.ready;
+        for (const button of [receiveMake, takeAlias, sendButton, takeButton]) {
+            button.disabled = busy();
+        }
+        buyButton.disabled = busy() || buyUsd === 0 || held.balanceUsd === undefined || held.balanceUsd < buyUsd;
+        if (busy()) {
+            status.textContent = t("Asking the alias registry...");
+        }
+        drawHeld();
+        drawDeposit();
+        drawDeposits();
+        drawGifts();
+    };
 
     check.onclick = async () => {
-        outcome.textContent = "";
+        checkNote.textContent = "";
         try {
-            draw(await call("POST", base() + "/aliases", {check: true}));
-            follow();
+            state = await call("POST", base() + "/aliases", {check: true});
+            draw();
         } catch (error) {
-            showError(outcome, error);
+            showError(checkNote, error);
+        }
+    };
+    buyName.oninput = async () => {
+        const typed = buyName.value.trim();
+        buyUsd = 0;
+        draw();
+        if (typed === "") {
+            buyPrice.textContent = "";
+            return;
+        }
+        try {
+            const answer = await call("POST", base() + "/aliases", {price: typed});
+            if (buyName.value.trim() === typed) {
+                buyUsd = answer.problem ? 0 : answer.usd;
+                buyPrice.textContent = answer.problem ? aliasProblemText(answer) : t("%1 USD a year", answer.usd);
+                draw();
+            }
+        } catch (error) {
+            showError(buyPrice, error);
+        }
+    };
+    buyButton.onclick = () => {
+        if (buyName.value.trim() !== "") {
+            act({action: "buy", subject: buyName.value.trim()}, () => {
+                buyName.value = "";
+                buyPrice.textContent = "";
+                buyUsd = 0;
+            });
+        }
+    };
+    receiveMake.onclick = () => {
+        if (receiveName.value.trim() !== "") {
+            act({action: "receive", subject: receiveName.value.trim()}, (done) => {
+                receiveCode.replaceChildren(codeBox(done.code));
+            });
+        }
+    };
+    takeAlias.onclick = () => {
+        if (receiveName.value.trim() !== "" && offerInput.value.trim() !== "") {
+            act({action: "accept", subject: receiveName.value.trim(), code: offerInput.value.trim()}, () => {
+                offerInput.value = "";
+                receiveCode.textContent = "";
+            });
+        }
+    };
+    openDeposit.onclick = () => act({action: "deposit.open"}, () => {
+        chosenDeposit = "";
+    });
+    sendButton.onclick = () => {
+        const usd = parseInt(sendSum.value, 10) || 0;
+        if (usd > 0) {
+            act({action: "tokens.give", usd}, (done) => {
+                sendSum.value = "";
+                sentCode.replaceChildren(node("p", "hint", t("%1 USD left the wallet", done.usd)),
+                    codeBox(done.code, t("The code is shown only once")));
+            });
+        }
+    };
+    takeButton.onclick = () => {
+        if (takeCode.value.trim() !== "") {
+            act({action: "tokens.take", code: takeCode.value.trim()}, () => {
+                takeCode.value = "";
+            });
         }
     };
 
-    const state = await call("GET", base() + "/aliases");
-    draw(state);
-    if (state.checking) {
-        follow();
+    const upkeep = () => {
+        if (busy()) {
+            return;
+        }
+        const deposit = currentDeposit();
+        if (deposit === null || !deposit.known || !wallet.isConnected || wallet.closest("[hidden]")) {
+            return;
+        }
+        if (!quoted(deposit)) {
+            const until = deposit.quoteUntil || 0;
+            if (askedQuote[deposit.id] !== until) {
+                askedQuote[deposit.id] = until;
+                act({action: "deposit.quote", subject: deposit.id});
+            }
+            return;
+        }
+        if (Date.now() - lastDepositCheck >= kDepositCheckMs) {
+            lastDepositCheck = Date.now();
+            act({action: "deposit.check", subject: deposit.id});
+        }
+    };
+
+    const tick = async () => {
+        if (!view.isConnected) {
+            return;
+        }
+        try {
+            state = await call("GET", base() + "/aliases");
+            draw();
+            upkeep();
+        } catch (error) {
+            showError(status, error);
+        }
+        setTimeout(tick, busy() || state.checking ? kPollMs : kAliasIdlePollMs);
+    };
+
+    view.append(summary, status, tabbed([mine, buy, receive, wallet, transfers]));
+    draw();
+    if (state.busy === "") {
+        act({action: "refresh"});
     }
-    view.append(rows);
-    const footer = node("p", "form-footer");
-    footer.append(check);
-    view.append(footer, outcome);
+    setTimeout(tick, kPollMs);
     return view;
 }
 

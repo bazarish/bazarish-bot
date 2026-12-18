@@ -10,6 +10,7 @@
 
 #include <BuildVersion.hpp>
 #include <QrSvg.hpp>
+#include <bazarish/Address.hpp>
 #include <bazarish/Bytes.hpp>
 #include <bazarish/Catalog.hpp>
 #include <bazarish/Clock.hpp>
@@ -22,6 +23,7 @@
 #include <bazarish/Links.hpp>
 #include <bazarish/ManageLink.hpp>
 #include <bazarish/PrivateFile.hpp>
+#include <bazarish/RegistryWallet.hpp>
 #include <bazarish/Portal.hpp>
 
 #include <nlohmann/json.hpp>
@@ -51,6 +53,10 @@ constexpr int kDefaultWaitSeconds = 30;
 // Each held poll is a thread; past this many the caller is told to slow down.
 constexpr std::size_t kMaxHeldPolls = 64;
 constexpr int kTooManyRequests = 429;
+constexpr int kConflict = 409;
+constexpr int kAccepted = 202;
+constexpr std::uint64_t kCentsPerUsd = 100;
+constexpr std::uint64_t kTwoDigitCents = 10;
 constexpr int kDefaultPage = 50;
 constexpr const char* kAccountPath = "/ui/accounts/{hex}";
 constexpr const char* kStoragePath = "/v1/storage";
@@ -435,19 +441,90 @@ http::Response addContact(Account& account, const nlohmann::json& body)
         "a contact is added by an \"invite\" or an \"alias\", or accepted by \"accept\"");
 }
 
+std::string usdText(const std::uint64_t microUsd)
+{
+    const std::uint64_t cents = microUsd / (registry::kMicroUsdPerUsd / kCentsPerUsd);
+    const std::uint64_t fraction = cents % kCentsPerUsd;
+    return std::to_string(cents / kCentsPerUsd) + (fraction < kTwoDigitCents ? ".0" : ".")
+        + std::to_string(fraction);
+}
+
+nlohmann::json aliasWalletJson(const Account::AliasWallet& wallet)
+{
+    nlohmann::json deposits = nlohmann::json::array();
+    for (const Account::AliasDeposit& deposit : wallet.deposits) {
+        nlohmann::json row = {{"id", deposit.id}, {"address", deposit.address}, {"known", deposit.known},
+            {"checks", deposit.checks}, {"credited", usdText(deposit.creditedMicroUsd)},
+            {"leftoverMicroUsd", deposit.creditedMicroUsd - deposit.redeemedMicroUsd},
+            {"takeable", deposit.takeableUsd}, {"feeUsd", deposit.cellFeeDueUsd}};
+        if (!deposit.failure.empty()) {
+            row["failure"] = deposit.failure;
+        }
+        if (deposit.microUsdPerXmr != 0) {
+            row["rate"] = deposit.microUsdPerXmr;
+            row["rateText"] = usdText(deposit.microUsdPerXmr);
+            row["quoteUntil"] = deposit.quoteUntil;
+        }
+        deposits.push_back(std::move(row));
+    }
+    nlohmann::json gifts = nlohmann::json::array();
+    for (const Account::AliasGift& gift : wallet.gifts) {
+        gifts.push_back({{"id", gift.id}, {"usd", gift.usd}, {"at", gift.at}, {"until", gift.until}});
+    }
+    return {{"ready", wallet.ready}, {"balanceUsd", wallet.balanceUsd}, {"deposits", deposits},
+        {"gifts", gifts}, {"maxDeposits", registry::kMaxDeposits}};
+}
+
 nlohmann::json aliasesJson(const Account::Aliases& aliases)
 {
     nlohmann::json held = nlohmann::json::array();
     for (const Account::Alias& alias : aliases.held) {
-        held.push_back({{"alias", alias.alias}, {"notAfter", alias.notAfter},
+        held.push_back({{"alias", alias.alias}, {"word", alias.word}, {"notAfter", alias.notAfter},
             {"renewAfter", alias.renewAfter}, {"resolving", alias.resolving},
-            {"live", alias.live}});
+            {"live", alias.live}, {"priceUsd", alias.priceUsd}});
     }
-    nlohmann::json body = {{"aliases", held}, {"checking", aliases.checking}};
+    nlohmann::json body = {{"aliases", held}, {"checking", aliases.checking},
+        {"renewalShort", aliases.renewalShort}, {"busy", aliases.busy}};
     if (aliases.checked) {
         body["checked"] = {{"ok", aliases.checked->ok}, {"note", aliases.checked->note}};
     }
+    if (aliases.wallet) {
+        body["wallet"] = aliasWalletJson(*aliases.wallet);
+    }
+    if (aliases.done) {
+        nlohmann::json done = {{"action", aliases.done->action}, {"subject", aliases.done->subject},
+            {"ok", aliases.done->ok}};
+        if (!aliases.done->error.empty()) {
+            done["error"] = aliases.done->error;
+        }
+        if (!aliases.done->code.empty()) {
+            done["code"] = aliases.done->code;
+        }
+        if (aliases.done->usd != 0) {
+            done["usd"] = aliases.done->usd;
+        }
+        body["done"] = std::move(done);
+    }
     return body;
+}
+
+nlohmann::json aliasPriceJson(const std::string& typed)
+{
+    const std::optional<AliasProblem> problem = aliasQueryProblem(typed);
+    if (!problem.has_value()) {
+        return {{"usd", client::Session::aliasPriceUsd(typed)}};
+    }
+    switch (*problem) {
+    case AliasProblem::eNameLength:
+        return {{"problem", "length"}, {"min", kAliasMinLength}, {"max", kAliasMaxLength}};
+    case AliasProblem::eNameChars:
+        return {{"problem", "chars"}};
+    case AliasProblem::eWordLength:
+    case AliasProblem::eWordChars:
+    case AliasProblem::eWordEmpty:
+        return {{"problem", "word"}, {"max", kAliasWordMaxLength}};
+    }
+    throw std::logic_error("unknown alias problem");
 }
 
 nlohmann::json consumerJson(const std::string& challenge)
@@ -1857,13 +1934,36 @@ void HttpFace::accountRoutes(http::Server& server, const Face face)
                 account.checkAliases();
                 return http::jsonResponse(aliasesJson(account.aliases()));
             }
-            if (body.contains("alias") && body.contains("resolving")) {
-                account.setAliasBinding(
-                    body.at("alias").get<std::string>(), body.at("resolving").get<bool>());
-                return http::jsonResponse(aliasesJson(account.aliases()));
+            if (body.contains("price")) {
+                return http::jsonResponse(aliasPriceJson(body.at("price").get<std::string>()));
             }
-            return failure(400, "\"check\" asks the registry; \"alias\" with \"resolving\" "
-                                "points one here or nowhere");
+            if (body.contains("qr")) {
+                return http::jsonResponse({{"svg", qr::svg(body.at("qr").get<std::string>())}});
+            }
+            if (body.contains("xmr")) {
+                const nlohmann::json& asked = body.at("xmr");
+                return http::jsonResponse({{"xmr", account.aliasDepositXmr(
+                    asked.at("deposit").get<std::string>(), asked.at("usd").get<std::uint64_t>())}});
+            }
+            Account::AliasAction action;
+            if (body.contains("alias") && body.contains("resolving")) {
+                action.action = "point";
+                action.subject = body.at("alias").get<std::string>();
+                action.on = body.at("resolving").get<bool>();
+            } else if (body.contains("action")) {
+                action.action = body.at("action").get<std::string>();
+                action.subject = body.value("subject", std::string());
+                action.code = body.value("code", std::string());
+                action.usd = body.value("usd", std::uint64_t{0});
+            } else {
+                return failure(400, "\"check\" asks the registry; \"alias\" with \"resolving\" points one "
+                                    "here or nowhere; \"action\" starts a wallet action; \"price\", \"xmr\" "
+                                    "and \"qr\" only answer");
+            }
+            if (!account.startAliasAction(action)) {
+                return failure(kConflict, "another alias action is running on this account");
+            }
+            return http::jsonResponse(aliasesJson(account.aliases()), kAccepted);
         });
     });
 

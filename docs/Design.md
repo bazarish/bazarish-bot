@@ -221,20 +221,34 @@ the terminal.
 
 An account here is a full identity, so it does what the desktop client does
 with one. The web interface signs a sign-in-with-key challenge with the
-account's own key, which is how an administrator buys and renews an alias for a bot
-in the alias registry, or signs in as that bot to anything else that speaks the
-same sign-in. The key never leaves the daemon: the challenge comes in, the
-signature goes out. The API has no such route, because a token is for one
-bot's conversations and not for speaking as it elsewhere.
+account's own key, which is how an administrator signs in as that bot to
+anything that speaks the same sign-in. The key never leaves the daemon: the
+challenge comes in, the signature goes out. The API has no such route, because
+a token is for one bot's conversations and not for speaking as it elsewhere.
+
+Each account holds its own alias wallet, the one the desktop client holds: a
+balance in USD paid in Monero through deposit addresses, the aliases bought
+with it, and codes that hand an alias or a sum to another account. The
+administrators run it from the web interface or from the client, through the
+same `/ui/accounts/<id>/aliases` routes. A registry action runs off the request
+that asked for it, one at a time per account: the request is answered at once
+with the account's alias state, which says the action is busy, and a later read
+shows its outcome, with the code it made when it made one. A second action while
+one runs is refused. An action holds the account while it talks to the
+registry, so the account's messages wait for it.
 
 The aliases are serviced the way the desktop client services them: the
 account asks the registry what it holds when it comes up, at most once an hour
 until the registry has answered, and after that whenever something is due, at
-most once an hour. It points
-the aliases it wants pointing at its current address, and repoints them after
-a new address. The ask runs off the account's lock, so a registry that does not
-answer holds up nothing else; stopping the daemon waits for an ask in flight to
-come back. A contact is added by alias as well as by invite.
+most once an hour. Each service finishes wallet operations a crash left open,
+rereads the wallet storage another device wrote, points the aliases it wants
+pointing at its current address, renews each alias a month before it runs out,
+while the wallet covers it, moves tokens to the current keys before their keys
+stop being accepted, and writes the wallet storage when it is due. A new address
+repoints the aliases at once. The ask runs off the account's lock, so a registry
+that does not answer holds up nothing else; stopping the daemon waits for an ask
+or an action in flight to come back. A contact is added by alias as well as by
+invite.
 
 ## One database per account
 

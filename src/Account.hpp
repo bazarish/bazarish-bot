@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -144,19 +145,65 @@ public:
         std::int64_t renewAfter = 0;
         bool resolving = false;
         bool live = false;
+        std::uint64_t priceUsd = 0;
     };
     struct AliasCheck {
         bool ok = false;
         std::string note;
     };
+    struct AliasDeposit {
+        std::string id;
+        std::string address;
+        bool known = false;
+        std::string failure;
+        std::int64_t checks = 0;
+        std::uint64_t creditedMicroUsd = 0;
+        std::uint64_t redeemedMicroUsd = 0;
+        std::uint64_t takeableUsd = 0;
+        std::uint64_t cellFeeDueUsd = 0;
+        std::uint64_t microUsdPerXmr = 0;
+        std::int64_t quoteUntil = 0;
+    };
+    struct AliasGift {
+        std::string id;
+        std::uint64_t usd = 0;
+        std::int64_t at = 0;
+        std::int64_t until = 0;
+    };
+    struct AliasWallet {
+        bool ready = false;
+        std::uint64_t balanceUsd = 0;
+        std::vector<AliasDeposit> deposits;
+        std::vector<AliasGift> gifts;
+    };
+    struct AliasOutcome {
+        std::string action;
+        std::string subject;
+        bool ok = false;
+        std::string error;
+        std::string code;
+        std::uint64_t usd = 0;
+    };
     struct Aliases {
         std::vector<Alias> held;
         bool checking = false;
         std::optional<AliasCheck> checked;
+        std::optional<AliasWallet> wallet;
+        bool renewalShort = false;
+        std::string busy;
+        std::optional<AliasOutcome> done;
+    };
+    struct AliasAction {
+        std::string action;
+        std::string subject;
+        std::string code;
+        std::uint64_t usd = 0;
+        bool on = false;
     };
     Aliases aliases() const;
     void checkAliases();
-    void setAliasBinding(const std::string& alias, bool on);
+    bool startAliasAction(const AliasAction& request);
+    std::string aliasDepositXmr(const std::string& depositId, std::uint64_t usd) const;
 
     struct PendingRouting {
         std::vector<std::string> contacts;
@@ -188,8 +235,12 @@ private:
     SeederLink seederLink();
     void refuseOwnFingerprint(const std::string& peer) const;
     void noteAliases(const client::Session& session);
+    void noteAliasWallet(client::Session& session, bool withNewest);
+    void serviceAliases(client::Session& session);
     void startAliasErrand(client::Session::AliasErrandContext context, bool byHand);
     void runAliasErrand(const client::Session::AliasErrandContext& context);
+    void runAliasAction(const AliasAction& request);
+    AliasOutcome performAliasAction(client::Session& session, const AliasAction& request);
 
     const std::string id_;
     const std::filesystem::path accountFile_;
@@ -213,6 +264,7 @@ private:
     std::string status_;
     std::shared_ptr<client::LoginSigner> signer_;
     Aliases aliases_;
+    std::map<std::string, AliasDeposit> aliasDepositsSeen_;
 
 
     std::thread starter_;
@@ -224,6 +276,8 @@ private:
     std::int64_t lastRenewalMs_ = 0;
     std::mutex errandMutex_;
     std::thread aliasErrand_;
+    std::thread aliasAction_;
+    bool aliasActionRunning_ = false;
     bool aliasErrandRunning_ = false;
     bool aliasErrandByHand_ = false;
     std::atomic<bool> aliasesAnswered_{false};
