@@ -1978,11 +1978,9 @@ function avatarBlock(account) {
 
 async function viewPublic() {
     const view = node("section", "view");
-    view.append(node("h1", "view-title", t("Publicity")));
-    const body = node("div");
-    view.append(body);
+    const title = node("h1", "view-title", t("Publicity"));
     const draw = (state) => {
-        body.replaceChildren();
+        view.replaceChildren(title);
         const card = state.card;
         const top = node("article", "panel-box");
         const showing = node("label", "check check-lead");
@@ -2002,7 +2000,7 @@ async function viewPublic() {
         };
         top.append(showing, node("p", "hint",
             t("Anyone can find the name, the status, the invite link and the aliases")), said);
-        body.append(top);
+        view.append(top);
 
         const current = node("article", "panel-box");
         current.append(node("p", "block-title", t("Card in the catalog")));
@@ -2057,7 +2055,7 @@ async function viewPublic() {
         };
         footer.append(update);
         current.append(footer, refreshed);
-        body.append(current);
+        view.append(current);
 
         const picks = node("article", "panel-box");
         picks.append(node("p", "block-title", t("Aliases in the card")));
@@ -2085,7 +2083,7 @@ async function viewPublic() {
             picks.append(line);
         }
         picks.append(picked);
-        body.append(picks);
+        view.append(picks);
     };
     draw(await call("GET", base() + "/catalog"));
     return view;
@@ -2347,7 +2345,6 @@ function transportCard(settings) {
 function adminsCard(settings) {
     const box = node("article", "panel-box");
     box.append(node("p", "block-title", t("Administrators")));
-    box.append(facts([[t("Management address"), settings.manageAddress]]));
     const list = node("ul", "facts");
     const said = node("p", "hint");
     const draw = async () => {
@@ -2367,7 +2364,7 @@ function adminsCard(settings) {
                 fingerprint === answer.you ? t("%1 (you)", fingerprint) : fingerprint));
             row.append(held);
             if (fingerprint !== answer.you) {
-                const drop = node("button", "btn btn-quiet btn-danger", t("Remove"));
+                const drop = node("button", "link-action is-danger", t("Remove"));
                 drop.type = "button";
                 drop.onclick = async () => {
                     if (!confirm(t("Remove this administrator?"))) {

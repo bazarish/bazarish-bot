@@ -1537,7 +1537,6 @@ void HttpFace::operatorRoutes(http::Server& server, const Face face)
                 {"samPort", settings.samPort()},
                 {"privacy", std::string(privacyName(settings.privacy()))},
                 {"transit", i2p::confOption(runtime_.i2pDirectory(), kRouterRole, "notransit") != "true"},
-                {"manageAddress", peer::formatAddress(peer::Address{front_->address(), manageKeyFingerprint()})},
                 {"listen", runtime_.config().listenHost + ":" + std::to_string(runtime_.config().listenPort)},
             });
         });

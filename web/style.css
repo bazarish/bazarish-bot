@@ -915,6 +915,22 @@ textarea.field {
     color: var(--bz-err);
 }
 
+.link-action {
+    padding: 0;
+    background: none;
+    border: 0;
+    font: inherit;
+    color: var(--bz-key);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+    cursor: pointer;
+    align-self: center;
+}
+
+.link-action.is-danger {
+    color: var(--bz-err);
+}
+
 .notice {
     margin: 1rem 0 0;
     padding: 0.6rem 0.8rem;
