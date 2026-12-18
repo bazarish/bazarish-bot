@@ -32,6 +32,7 @@ inline constexpr std::int64_t kMaxSeedHoldMs = kMaxSeedHoldDays * kSecondsPerDay
 
 struct SeederLink {
     std::function<void(const std::string& peer)> accept;
+    std::function<void(const std::string& peer, const std::string& messageId)> receipt;
     std::function<void(const std::string& peer, const client::SeederState& state)> tell;
     std::function<void(const std::string& peer, const std::string& infoHash)> askToSeed;
     std::function<std::shared_ptr<bazarish::i2p::TorrentHost>(const Bytes& keys)> openHost;

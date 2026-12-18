@@ -2753,50 +2753,58 @@ function gigabytes(bytes) {
 async function viewSeeder() {
     const view = node("section", "view");
     view.append(node("h1", "view-title", t("Seeder")));
-    const state = await call("GET", base() + "/seeder");
-
-    const box = node("div", "form");
-    const autoLine = node("label", "check");
-    const autoAccept = node("input");
-    autoAccept.type = "checkbox";
-    autoAccept.checked = state.config.autoAccept;
-    autoLine.append(autoAccept, node("span", null, t("Serve new users without approval")));
-    const quota = node("input", "field field-narrow");
-    quota.type = "number";
-    quota.min = "0";
-    quota.step = String(1 / kQuotaStepsPerGigabyte);
-    quota.value = String(gigabytes(state.config.defaultQuota));
-    const fileLimit = node("input", "field field-narrow");
-    fileLimit.type = "number";
-    fileLimit.min = "0";
-    fileLimit.step = "1";
-    fileLimit.value = String(state.config.defaultFileLimit);
+    let state = await call("GET", base() + "/seeder");
     const said = node("p", "hint");
-    const save = node("button", "btn", t("Save"));
-    save.onclick = async () => {
-        save.disabled = true;
-        said.textContent = "";
-        try {
-            await call("POST", base() + "/seeder", {autoAccept: autoAccept.checked,
-                defaultQuota: Math.round(Number(quota.value) * kBytesPerGigabyte),
-                defaultFileLimit: fileLimit.valueAsNumber});
-            said.textContent = t("Saved");
-        } catch (error) {
-            showError(said, error);
-        }
-        save.disabled = false;
-    };
-    const footer = node("p", "form-footer");
-    footer.append(save);
-    box.append(autoLine, node("label", "field-label", t("Quota for a new user, GB")), quota,
-        node("label", "field-label", t("File limit for a new user")), fileLimit, footer, said);
-    view.append(box);
 
-    view.append(node("p", "field-label", t("Users")));
+    const numberField = (value, step) => {
+        const field = node("input", "field field-narrow");
+        field.type = "number";
+        field.min = "0";
+        field.step = step;
+        field.value = String(value);
+        return field;
+    };
+    const quotaStep = String(1 / kQuotaStepsPerGigabyte);
+    const bytesOfGigabytes = (field) => Math.round(Number(field.value) * kBytesPerGigabyte);
+
+    const openDefaults = () => {
+        const autoLine = node("label", "check");
+        const autoAccept = node("input");
+        autoAccept.type = "checkbox";
+        autoAccept.checked = state.config.autoAccept;
+        autoLine.append(autoAccept, node("span", null, t("Serve new users without approval")));
+        const quota = numberField(gigabytes(state.config.defaultQuota), quotaStep);
+        const fileLimit = numberField(state.config.defaultFileLimit, "1");
+        formSheet(t("New users"), [autoLine, node("label", "field-label", t("Quota for a new user, GB")), quota,
+            node("label", "field-label", t("File limit for a new user")), fileLimit], async () => {
+            await call("POST", base() + "/seeder", {autoAccept: autoAccept.checked,
+                defaultQuota: bytesOfGigabytes(quota), defaultFileLimit: fileLimit.valueAsNumber});
+            await refresh();
+        });
+    };
+    const openLimits = (user, name) => {
+        const quota = numberField(gigabytes(user.quota), quotaStep);
+        const fileLimit = numberField(user.fileLimit, "1");
+        formSheet(name, [node("label", "field-label", t("Quota, GB")), quota,
+            node("label", "field-label", t("File limit")), fileLimit], async () => {
+            await call("POST", base() + "/seeder/users", {fingerprint: user.fingerprint,
+                quota: bytesOfGigabytes(quota), fileLimit: fileLimit.valueAsNumber});
+            await refresh();
+        });
+    };
+
+    const title = node("div", "section-head");
+    const defaults = iconButton("gear", t("New users"));
+    defaults.onclick = openDefaults;
+    title.append(node("p", "block-title", t("Users")), defaults);
     const rows = node("div", "rows");
-    view.append(rows);
+    const users = node("section", "stack-section");
+    users.append(title, rows, said);
+    view.append(users);
+
     const act = async (button, body) => {
         button.disabled = true;
+        said.textContent = "";
         try {
             await call("POST", base() + "/seeder/users", body);
         } catch (error) {
@@ -2805,51 +2813,35 @@ async function viewSeeder() {
         await refresh();
     };
     const refresh = async () => {
-        const users = await call("GET", base() + "/seeder").then((fresh) => fresh.users);
+        state = await call("GET", base() + "/seeder");
         rows.textContent = "";
-        if (users.length === 0) {
+        if (state.users.length === 0) {
             rows.append(node("p", "empty", t("Nobody uses this seeder yet")));
         }
-        for (const user of users) {
+        for (const user of state.users) {
+            const name = names[user.fingerprint] || shortFingerprint(user.fingerprint);
             const row = node("div", "row is-static");
             const keys = node("span", "row-keys");
-            keys.append(node("span", "row-key", names[user.fingerprint] || shortFingerprint(user.fingerprint)));
-            const fingerprint = node("span", "row-dest", shortFingerprint(user.fingerprint));
-            fingerprint.dataset.copy = user.fingerprint;
-            keys.append(fingerprint);
-            keys.append(node("span", "row-intro", t("%1 of %2, files: %3 of %4",
-                bytesText(user.used), bytesText(user.quota), user.files, user.fileLimit)));
-            const tags = node("span", "row-tags");
-            tags.append(node("span", "tag" + (user.service === "active" ? " is-key" : ""),
-                t(kSeederServices[user.service] || user.service)));
+            const shown = node("span", "row-key", name);
+            shown.dataset.copy = user.fingerprint;
+            keys.append(shown, node("span", "row-intro", t(kSeederServices[user.service] || user.service) + " · "
+                + bytesText(user.used) + "/" + bytesText(user.quota)));
             const actions = node("span", "row-actions");
-            const own = node("input", "field field-narrow");
-            own.type = "number";
-            own.min = "0";
-            own.step = String(1 / kQuotaStepsPerGigabyte);
-            own.value = String(gigabytes(user.quota));
-            const setQuota = node("button", "btn btn-quiet btn-small", t("Set quota"));
-            setQuota.type = "button";
-            setQuota.onclick = () => act(setQuota, {fingerprint: user.fingerprint,
-                quota: Math.round(Number(own.value) * kBytesPerGigabyte)});
-            const ownFiles = node("input", "field field-narrow");
-            ownFiles.type = "number";
-            ownFiles.min = "0";
-            ownFiles.step = "1";
-            ownFiles.value = String(user.fileLimit);
-            const setFileLimit = node("button", "btn btn-quiet btn-small", t("Set file limit"));
-            setFileLimit.type = "button";
-            setFileLimit.onclick = () => act(setFileLimit, {fingerprint: user.fingerprint,
-                fileLimit: ownFiles.valueAsNumber});
-            const serve = node("button", "btn btn-small",
+            const serve = node("button", "btn btn-small" + (user.service === "active" ? " btn-quiet" : ""),
                 t(user.service === "active" ? "Suspend" : "Serve"));
             serve.type = "button";
             serve.onclick = () => act(serve, {fingerprint: user.fingerprint,
                 service: user.service === "active" ? "suspended" : "active"});
-            const remove = node("button", "btn btn-quiet btn-small", t("Remove"));
-            remove.type = "button";
+            const limits = iconButton("gear", t("Limits"));
+            limits.onclick = () => openLimits(user, name);
+            const remove = iconButton("trash", t("Remove"));
+            remove.classList.add("is-danger");
             remove.onclick = async () => {
+                if (!window.confirm(t("Remove %1?", name))) {
+                    return;
+                }
                 remove.disabled = true;
+                said.textContent = "";
                 try {
                     await call("DELETE", base() + "/seeder/users/" + encodeURIComponent(user.fingerprint));
                 } catch (error) {
@@ -2857,14 +2849,65 @@ async function viewSeeder() {
                 }
                 await refresh();
             };
-            actions.append(own, setQuota, ownFiles, setFileLimit, serve, remove);
-            row.append(keys, tags, actions);
+            actions.append(serve, limits, remove);
+            row.append(keys, actions);
             rows.append(row);
         }
         decorateCopies(rows);
     };
     await refresh();
     return view;
+}
+
+const kIconPaths = {
+    gear: "M18.5 9.5L21.4 10L21.4 14L18.5 14.5L18.4 14.8L20.1 17.2L17.2 20.1L14.8 18.4L14.5 18.5L14 21.4L10 21.4"
+        + "L9.5 18.5L9.2 18.4L6.8 20.1L3.9 17.2L5.6 14.8L5.5 14.5L2.6 14L2.6 10L5.5 9.5L5.6 9.2L3.9 6.8L6.8 3.9L9.2 5.6"
+        + "L9.5 5.5L10 2.6L14 2.6L14.5 5.5L14.8 5.6L17.2 3.9L20.1 6.8L18.4 9.2ZM15.1 12A3.1 3.1 0 1 0 8.9 12"
+        + "A3.1 3.1 0 1 0 15.1 12Z",
+    trash: "M5 7H19M10 7V5H14V7M7 7L8 20H16L17 7M10 11V17M14 11V17",
+};
+
+function iconButton(kind, label) {
+    const button = node("button", "icon-btn");
+    button.type = "button";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    const picture = document.createElementNS(kSvgSpace, "svg");
+    picture.classList.add("is-" + kind);
+    picture.setAttribute("viewBox", `0 0 ${kMenuIconSize} ${kMenuIconSize}`);
+    picture.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(kSvgSpace, "path");
+    path.setAttribute("d", kIconPaths[kind]);
+    picture.append(path);
+    button.append(picture);
+    return button;
+}
+
+function formSheet(title, fields, save) {
+    const sheet = node("dialog", "form-sheet");
+    const failure = node("p", "hint");
+    const cancel = node("button", "btn btn-quiet", t("Cancel"));
+    cancel.type = "button";
+    cancel.onclick = () => sheet.close();
+    const done = node("button", "btn", t("Save"));
+    done.type = "button";
+    done.onclick = async () => {
+        done.disabled = true;
+        failure.textContent = "";
+        try {
+            await save();
+            sheet.close();
+        } catch (error) {
+            showError(failure, error);
+            done.disabled = false;
+        }
+    };
+    const footer = node("p", "form-footer");
+    footer.append(cancel, done);
+    sheet.onclose = () => sheet.remove();
+    sheet.append(node("p", "block-title", title), ...fields, footer, failure);
+    document.body.append(sheet);
+    sheet.showModal();
 }
 
 async function viewRequests() {

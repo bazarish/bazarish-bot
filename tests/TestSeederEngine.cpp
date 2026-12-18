@@ -156,6 +156,7 @@ private:
 struct Fake {
     std::vector<std::pair<std::string, client::SeederState>> told;
     std::vector<std::string> accepted;
+    std::vector<std::pair<std::string, std::string>> receipts;
     std::vector<std::string> asked;
     std::vector<std::string> forgotten;
     std::vector<std::shared_ptr<FakeHost>> hosts;
@@ -214,6 +215,9 @@ SeederLink linkFor(Fake& fake)
 {
     SeederLink link;
     link.accept = [&fake](const std::string& peer) { fake.accepted.push_back(peer); };
+    link.receipt = [&fake](const std::string& peer, const std::string& messageId) {
+        fake.receipts.emplace_back(peer, messageId);
+    };
     link.tell = [&fake](const std::string& peer, const client::SeederState& state) {
         if (fake.failedTells > 0) {
             --fake.failedTells;
@@ -346,6 +350,7 @@ void checkLifecycle(const fs::path& dir)
     const client::IncomingMessage firstSeed = seedOf(ann, first);
     engine.onIncoming(firstSeed);
     CHECK(fake.hosts.empty());
+    CHECK(fake.receipts.back() == std::make_pair(ann, firstSeed.e2eId));
     states = fake.take(ann);
     CHECK(states.size() == 1);
     CHECK(states[0].used == first.charged);

@@ -187,6 +187,9 @@ void SeederEngine::onIncoming(const client::IncomingMessage& message)
             headerNews_.insert(peer);
             actions.push_back([this, peer]() { link_.accept(peer); });
         } else if (type == client::kTypeSeed) {
+            if (!message.e2eId.empty()) {
+                actions.push_back([this, peer, id = message.e2eId]() { link_.receipt(peer, id); });
+            }
             seedLocked(userLocked(peer), message);
         } else if (type == client::kTypeSeedStop) {
             stopLocked(peer, message.refId, message.seedStopAll);

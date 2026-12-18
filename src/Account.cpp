@@ -540,6 +540,10 @@ SeederLink Account::seederLink()
         const std::lock_guard<std::mutex> lock(sessionMutex_);
         openSession().acceptContactRequest(peer);
     };
+    link.receipt = [this](const std::string& peer, const std::string& messageId) {
+        const std::lock_guard<std::mutex> lock(sessionMutex_);
+        openSession().sendReceipt(peer, messageId);
+    };
     link.tell = [this](const std::string& peer, const client::SeederState& state) {
         const std::lock_guard<std::mutex> lock(sessionMutex_);
         openSession().sendSeederState(peer, state, client::newMessageId(), {});
