@@ -52,8 +52,8 @@ To build the packages yourself, in the builder of `bazarish-server`:
 
 ```
 git clone --recursive https://github.com/bazarish/bazarish-bot
-podman build -t bazarish-static bazarish-bot/bazarish-server/packaging/static
-podman run --rm -v $PWD/bazarish-bot:/src bazarish-static sh -c \
+podman build -t localhost/bazarish-static bazarish-bot/bazarish-server/packaging/static
+podman run --rm -v $PWD/bazarish-bot:/src localhost/bazarish-static sh -c \
     'bash /src/bazarish-server/packaging/static/build.sh /src /src/build &&
      bash /src/packaging/pack.sh /src /src/build /src/out'
 ```
