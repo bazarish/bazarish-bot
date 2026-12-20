@@ -11,8 +11,8 @@ fi
 if [ ! -e "$kConfig" ]; then
     install -o bazarish -g bazarish -m 0600 /usr/share/bazarish-bot/bot.json "$kConfig"
 fi
-if [ ! -d /var/lib/bazarish/bot-files ]; then
-    install -d -o bazarish -g bazarish -m 0750 /var/lib/bazarish/bot-files
+if [ ! -d /var/lib/bazarish-bot-files ]; then
+    install -d -o bazarish -g bazarish -m 0750 /var/lib/bazarish-bot-files
 fi
 reloadUnits
 if ! isFirstInstall "$@"; then

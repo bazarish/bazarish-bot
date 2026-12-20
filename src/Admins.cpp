@@ -49,11 +49,15 @@ std::string Admins::issueChallenge(const std::int64_t now)
     return challenges_.issue(now);
 }
 
-std::string Admins::signIn(const std::string& challenge, const std::string& blob, const std::int64_t now)
+std::string Admins::signIn(
+    const std::string& challenge, const std::string& blob, const bool local, const std::int64_t now)
 {
     const std::string fingerprint = challenges_.verify(challenge, blob, now);
     const std::lock_guard<std::mutex> lock(mutex_);
     if (admins_.empty()) {
+        if (!local) {
+            throw std::runtime_error("the first sign-in needs this host's token");
+        }
         admins_.push_back(fingerprint);
         writeLocked();
         log::info("this bot host is now administered by {}", fingerprint);

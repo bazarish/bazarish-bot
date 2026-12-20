@@ -71,8 +71,8 @@ Every refusal is `{"error": "<what was wrong>"}` under one of these codes:
 | `GET /v1/messages?peer=&before=&limit=` | a conversation, newest first (*Lines*) | lines |
 | `POST /v1/messages` | `{"peer": "...", "text": "...", "replyTo": "<messageId>", "keyboard": [...]}`; `replyTo` and `keyboard` are optional, and a message with a keyboard takes no `replyTo` | `{"messageId": "..."}` |
 | `POST /v1/pictures` | `{"peer": "...", "data": "<base64>", "name": "qr.png", "replyTo": "<messageId>"}` sends a picture; `name` and `replyTo` are optional | `{"messageId": "..."}` |
-| `POST /v1/files` | `{"peer": "...", "path": "/var/lib/bazarish/bot-files/report.pdf", "replyTo": "<messageId>"}` sends a file on this host; `replyTo` is optional | `{"messageId": "..."}` |
-| `POST /v1/downloads` | `{"peer": "...", "messageId": "...", "path": "/var/lib/bazarish/bot-files/received.pdf"}` fetches a file the peer sent into a path on this host | `{"messageId": "...", "path": "..."}` |
+| `POST /v1/files` | `{"peer": "...", "path": "/var/lib/bazarish-bot-files/report.pdf", "replyTo": "<messageId>"}` sends a file on this host; `replyTo` is optional | `{"messageId": "..."}` |
+| `POST /v1/downloads` | `{"peer": "...", "messageId": "...", "path": "/var/lib/bazarish-bot-files/received.pdf"}` fetches a file the peer sent into a path on this host | `{"messageId": "...", "path": "..."}` |
 | `GET /v1/transfers` | every file transfer since the account opened | `{"transfers": [...]}`, each a transfer |
 | `GET /v1/transfers/{messageId}?peer=` | how far one transfer has got | a transfer (*Files*) |
 | `DELETE /v1/transfers/{messageId}?peer=` | stops a transfer under way | `{"cancelled": "<messageId>"}` |
@@ -172,7 +172,7 @@ size it reads:
 ```bash
 curl -s -X POST http://127.0.0.1:8450/v1/files \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"peer": "<fingerprint>", "path": "/var/lib/bazarish/bot-files/report.pdf"}'
+  -d '{"peer": "<fingerprint>", "path": "/var/lib/bazarish-bot-files/report.pdf"}'
 ```
 
 ```json
@@ -180,7 +180,11 @@ curl -s -X POST http://127.0.0.1:8450/v1/files \
 ```
 
 The path is absolute and names a regular file on this host; otherwise the answer is
-`400` or `404`. A file carried in the message is read once and kept with the message. A
+`400` or `404`. A path that leads through a symbolic link is refused with `400`, and one
+among the files of a Bazarish service - under `/var/lib/bazarish`, `/etc/bazarish` or this
+daemon's own state and configuration - with `403`, for reading and for writing alike. The
+package makes `/var/lib/bazarish-bot-files` for the files bots exchange. A file carried
+in the message is read once and kept with the message. A
 larger one is seeded from that path, so it stays there, unchanged, while it is seeded.
 
 A file that comes in is a line of the type `file`:
@@ -198,11 +202,12 @@ for an announced one nothing is fetched until it is asked for:
 ```bash
 curl -s -X POST http://127.0.0.1:8450/v1/downloads \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"peer": "<fingerprint>", "messageId": "4c2e81d07a5b9f13", "path": "/var/lib/bazarish/bot-files/received.pdf"}'
+  -d '{"peer": "<fingerprint>", "messageId": "4c2e81d07a5b9f13", "path": "/var/lib/bazarish-bot-files/received.pdf"}'
 ```
 
-The path is absolute, its directory exists and nothing is there yet: what is already
-at a path is never written over, and the answer is `409`. The bytes gather in
+The path is absolute, its directory exists, it passes the rules of a file sent, and
+nothing is there yet: what is already at a path is never written over, and the answer is
+`409`. The bytes gather in
 `<path>.part`, and the file appears at the path once it is whole and its SHA-256 is the
 announced one; the line's `file` then carries that `path`. A download already under way
 for the message is also `409`.
@@ -214,7 +219,7 @@ curl -s "http://127.0.0.1:8450/v1/transfers/4c2e81d07a5b9f13?peer=<fingerprint>"
 
 ```json
 {"peer": "...", "messageId": "4c2e81d07a5b9f13", "direction": "receive", "state": "running",
- "stage": "receiving", "bytes": 1048576, "total": 3145728, "path": "/var/lib/bazarish/bot-files/received.pdf"}
+ "stage": "receiving", "bytes": 1048576, "total": 3145728, "path": "/var/lib/bazarish-bot-files/received.pdf"}
 ```
 
 `state` is `requested`, `running`, `done`, `failed` (with an `error`) or `stopped`; `stage`

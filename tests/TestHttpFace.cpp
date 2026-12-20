@@ -44,25 +44,30 @@ constexpr int kConflict = 409;
 constexpr int kUnavailable = 503;
 constexpr char kMessageId[] = "00112233445566778899aabbccddeeff";
 
-Headers signIn(const int port, const bazarish::Identity& operatorKey)
+http::ClientResponse login(const int port, const bazarish::Identity& operatorKey, const Headers& extra)
 {
     const http::ClientResponse state = call(port, "GET", "/ui/state");
     CHECK(state.status == kOk);
     const std::string challenge
         = bazarish::parseJson(state.body).at("challenge").get<std::string>();
-    const nlohmann::json login = {{"challenge", challenge},
+    const nlohmann::json body = {{"challenge", challenge},
         {"blob", bazarish::client::signLoginChallenge(operatorKey, challenge)}};
-    const http::ClientResponse in = call(port, "POST", "/ui/login", {}, login.dump());
+    return call(port, "POST", "/ui/login", extra, body.dump());
+}
+
+Headers signIn(const int port, const bazarish::Identity& operatorKey, const Headers& extra = {})
+{
+    const http::ClientResponse in = login(port, operatorKey, extra);
     CHECK(in.status == kOk);
     const std::string cookie = in.headers.at("set-cookie");
     return Headers{{"Cookie", cookie.substr(0, cookie.find(';'))}};
 }
 
-Headers signedBy(const bazarish::Identity& key, const std::string& method, const std::string& target,
-    const std::string& body = {})
+Headers signedBy(const std::string& host, const bazarish::Identity& key, const std::string& method,
+    const std::string& target, const std::string& body = {})
 {
-    return bazarish::auth::signRequest(
-        key, bazarish::nowSeconds(), method, target, bazarish::Bytes(body.begin(), body.end()));
+    return bazarish::auth::signRequestTo(
+        key, host, bazarish::nowSeconds(), method, target, bazarish::Bytes(body.begin(), body.end()));
 }
 
 std::string readText(const fs::path& path)
@@ -155,7 +160,10 @@ try {
 
         const std::string base = "/ui/accounts/" + id;
         CHECK(call(port, "GET", base + "/contacts").status == kUnauthorized);
-        const Headers cookie = signIn(port, operatorKey);
+        CHECK(login(port, operatorKey, {}).status == kUnauthorized);
+        CHECK(login(port, operatorKey, {{"X-Bazarish-Local", "not the token"}}).status == kUnauthorized);
+        const Headers cookie
+            = signIn(port, operatorKey, {{"X-Bazarish-Local", readText(config.stateDir / "manage.token")}});
         CHECK(says(call(port, "GET", base + "/messages", cookie), kBadRequest,
             "names whose conversation to read"));
         CHECK(says(call(port, "POST", base + "/messages", cookie, R"({"text":"hi"})"),
@@ -221,7 +229,7 @@ try {
         CHECK(call(port, "GET", base + "/messages?peer=p", cookie).status == kUnauthorized);
 
         const int manage = face.managePort();
-        CHECK(call(manage, "GET", "/ui/admins", signedBy(operatorKey, "GET", "/ui/admins")).status == kNotFound);
+        CHECK(call(manage, "GET", "/ui/admins", signedBy(face.manageKeyFingerprint(), operatorKey, "GET", "/ui/admins")).status == kNotFound);
         const http::ClientResponse nodeCard = call(manage, "GET", bazarish::peer::kCardPath);
         CHECK(bazarish::peer::cardFingerprint(bazarish::Bytes(nodeCard.body.begin(), nodeCard.body.end()))
             == face.manageKeyFingerprint());
@@ -232,12 +240,15 @@ try {
         CHECK(bazarish::parseJson(hello.body).at("kind") == bazarish::kManageKindBot);
         CHECK(sealedCall(manage, "POST", "/ui/login").status == kNotFound);
         CHECK(sealedCall(manage, "GET", "/ui/admins", cookie).status == kUnauthorized);
-        CHECK(sealedCall(manage, "GET", "/ui/admins", signedBy(operatorKey, "GET", "/ui/admins")).status == kOk);
-        CHECK(sealedCall(manage, "GET", "/ui/admins", signedBy(secondKey, "GET", "/ui/admins")).status == kUnauthorized);
-        const Headers replayed = signedBy(operatorKey, "GET", "/ui/system");
+        CHECK(sealedCall(manage, "GET", "/ui/admins", signedBy(secondKey.fingerprint(), operatorKey, "GET", "/ui/admins"))
+                  .status
+            == kUnauthorized);
+        CHECK(sealedCall(manage, "GET", "/ui/admins", signedBy(face.manageKeyFingerprint(), operatorKey, "GET", "/ui/admins")).status == kOk);
+        CHECK(sealedCall(manage, "GET", "/ui/admins", signedBy(face.manageKeyFingerprint(), secondKey, "GET", "/ui/admins")).status == kUnauthorized);
+        const Headers replayed = signedBy(face.manageKeyFingerprint(), operatorKey, "GET", "/ui/system");
         CHECK(sealedCall(manage, "GET", "/ui/system", replayed).status == kOk);
         CHECK(sealedCall(manage, "GET", "/ui/system", replayed).status == kUnauthorized);
-        CHECK(sealedCall(manage, "GET", base, signedBy(operatorKey, "GET", base)).status == kOk);
+        CHECK(sealedCall(manage, "GET", base, signedBy(face.manageKeyFingerprint(), operatorKey, "GET", base)).status == kOk);
 
         CHECK(call(port, "POST", "/ui/admins/invites").status == kUnauthorized);
         CHECK(call(port, "POST", "/ui/admins/invites", {{"X-Bazarish-Local", "wrong"}}).status == kUnauthorized);
@@ -251,22 +262,22 @@ try {
         const std::string inviteSecret = link.substr(link.find("&invite=") + std::string("&invite=").size());
         const std::string join = nlohmann::json{{"invite", inviteSecret}}.dump();
         CHECK(sealedCall(manage, "POST", "/ui/admins/join", {}, join).status == kForbidden);
-        CHECK(sealedCall(manage, "POST", "/ui/admins/join", signedBy(secondKey, "POST", "/ui/admins/join", join), join)
+        CHECK(sealedCall(manage, "POST", "/ui/admins/join", signedBy(face.manageKeyFingerprint(), secondKey, "POST", "/ui/admins/join", join), join)
                   .status
             == kOk);
-        CHECK(sealedCall(manage, "POST", "/ui/admins/join", signedBy(secondKey, "POST", "/ui/admins/join", join), join)
+        CHECK(sealedCall(manage, "POST", "/ui/admins/join", signedBy(face.manageKeyFingerprint(), secondKey, "POST", "/ui/admins/join", join), join)
                   .status
             == kForbidden);
         const nlohmann::json listed = bazarish::parseJson(
-            sealedCall(manage, "GET", "/ui/admins", signedBy(secondKey, "GET", "/ui/admins")).body);
+            sealedCall(manage, "GET", "/ui/admins", signedBy(face.manageKeyFingerprint(), secondKey, "GET", "/ui/admins")).body);
         CHECK(listed.at("admins").size() == 2);
         CHECK(listed.at("you") == secondKey.fingerprint());
 
         const std::string self = "/ui/admins/" + secondKey.fingerprint();
-        CHECK(sealedCall(manage, "DELETE", self, signedBy(secondKey, "DELETE", self)).status == kBadRequest);
+        CHECK(sealedCall(manage, "DELETE", self, signedBy(face.manageKeyFingerprint(), secondKey, "DELETE", self)).status == kBadRequest);
         const std::string first = "/ui/admins/" + operatorKey.fingerprint();
-        CHECK(sealedCall(manage, "DELETE", first, signedBy(secondKey, "DELETE", first)).status == kOk);
-        CHECK(sealedCall(manage, "GET", "/ui/admins", signedBy(operatorKey, "GET", "/ui/admins")).status == kUnauthorized);
+        CHECK(sealedCall(manage, "DELETE", first, signedBy(face.manageKeyFingerprint(), secondKey, "DELETE", first)).status == kOk);
+        CHECK(sealedCall(manage, "GET", "/ui/admins", signedBy(face.manageKeyFingerprint(), operatorKey, "GET", "/ui/admins")).status == kUnauthorized);
         CHECK(call(port, "GET", "/ui/admins", cookie).status == kUnauthorized);
 
         face.stop();

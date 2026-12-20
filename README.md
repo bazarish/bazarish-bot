@@ -78,7 +78,8 @@ web interface.
 The web interface listens on loopback; edit `listen` in `/etc/bazarish/bot.json`
 and restart the service to open it elsewhere. It signs in with the same keys:
 sign the challenge it shows with an administrator's key in the desktop client.
-On a host with no administrator, the first key to sign in becomes one.
+On a host with no administrator, the first sign-in also asks for the token in
+`manage.token` of the state directory, and its key becomes the administrator.
 
 Every administrator manages every account, and an account file here carries no
 passphrase: the host is the account's server.

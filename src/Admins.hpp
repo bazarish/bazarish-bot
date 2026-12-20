@@ -24,7 +24,7 @@ public:
     std::vector<std::string> list() const;
 
     std::string issueChallenge(std::int64_t now);
-    std::string signIn(const std::string& challenge, const std::string& blob, std::int64_t now);
+    std::string signIn(const std::string& challenge, const std::string& blob, bool local, std::int64_t now);
 
     void remove(const std::string& fingerprint, const std::string& asker);
 

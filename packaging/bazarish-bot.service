@@ -38,7 +38,7 @@ ProtectHostname=true
 ProtectProc=invisible
 RemoveIPC=true
 UMask=0077
-ReadWritePaths=/var/lib/bazarish /etc/bazarish
+ReadWritePaths=/var/lib/bazarish /etc/bazarish /var/lib/bazarish-bot-files
 
 [Install]
 WantedBy=multi-user.target

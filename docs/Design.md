@@ -14,7 +14,10 @@ and as many accounts on it as the administrators add. One server side - mailbox,
 account node, facade - serves all of them, and each account still federates on
 a destination of its own, so the accounts here are no easier to tie together
 than accounts on any other server. An API token opens the one account it was
-issued for; management is the administrators' and sees every account.
+issued for; management is the administrators' and sees every account. A token
+sends and saves files of this host by path, but never among the state and
+configuration of the Bazarish services, so it reaches no other account through
+them (`Api.md`, Files).
 
 ## Bot, group and seeder
 
@@ -186,7 +189,9 @@ of that account; the web interface and the management routes are not there.
 
 The host is managed by its administrators, and an administrator is a key: the
 `admins` list in the config holds their fingerprints. A host with an empty list
-is unclaimed, and the first key to sign in to the web interface claims it.
+is unclaimed, and the first key to sign in to the web interface with the token
+from `manage.token` in the state directory claims it: only someone who can read
+the host's files can.
 Every administrator manages every account. Account files carry no passphrase:
 the administrators and the server of an account are the same party on the same
 disk, so every account opens by itself at start.

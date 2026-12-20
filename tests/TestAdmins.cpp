@@ -41,11 +41,14 @@ try {
         Admins admins(config, {}, consumer);
         CHECK(!admins.claimed());
         const std::string challenge = admins.issueChallenge(now);
-        CHECK(admins.signIn(challenge, signLoginChallenge(first, challenge), now) == first.fingerprint());
+        const std::string remote = admins.issueChallenge(now);
+        CHECK_THROWS(admins.signIn(remote, signLoginChallenge(first, remote), false, now));
+        CHECK(!admins.claimed());
+        CHECK(admins.signIn(challenge, signLoginChallenge(first, challenge), true, now) == first.fingerprint());
         CHECK(admins.list() == std::vector<std::string>{first.fingerprint()});
-        CHECK_THROWS(admins.signIn(challenge, signLoginChallenge(first, challenge), now));
+        CHECK_THROWS(admins.signIn(challenge, signLoginChallenge(first, challenge), true, now));
         const std::string other = admins.issueChallenge(now);
-        CHECK_THROWS(admins.signIn(other, signLoginChallenge(second, other), now));
+        CHECK_THROWS(admins.signIn(other, signLoginChallenge(second, other), true, now));
 
         const Admins::Invite invite = admins.invite(now);
         CHECK(invite.expiresAt == now + bazarish::bot::kAdminInviteSeconds);
@@ -57,7 +60,7 @@ try {
         CHECK(!admins.contains(third.fingerprint()));
 
         const std::string again = admins.issueChallenge(now);
-        CHECK(admins.signIn(again, signLoginChallenge(second, again), now) == second.fingerprint());
+        CHECK(admins.signIn(again, signLoginChallenge(second, again), false, now) == second.fingerprint());
         CHECK_THROWS(admins.remove(second.fingerprint(), second.fingerprint()));
         admins.remove(first.fingerprint(), second.fingerprint());
         CHECK(admins.list() == std::vector<std::string>{second.fingerprint()});
@@ -69,7 +72,7 @@ try {
     {
         Admins admins(config, written, consumer);
         const std::string challenge = admins.issueChallenge(now);
-        CHECK_THROWS(admins.signIn(challenge, signLoginChallenge(first, challenge), now));
+        CHECK_THROWS(admins.signIn(challenge, signLoginChallenge(first, challenge), true, now));
     }
 
     std::fprintf(stderr, "TestAdmins passed\n");

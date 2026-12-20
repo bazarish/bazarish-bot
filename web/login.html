@@ -20,12 +20,16 @@
       <p class="view-title" id="title">Sign in</p>
       <div id="unclaimed" hidden>
         <p class="step-note" data-t="This host has no administrator. The key that signs this challenge becomes the administrator.">This host has no administrator. The key that signs this challenge becomes the administrator.</p>
-        <p class="step-note is-warning" data-t="Until then, anyone who opens this page can make the first sign-in.">Until then, anyone who opens this page can make the first sign-in.</p>
+        <p class="step-note is-warning" data-t="The first sign-in also needs the token from the manage.token file in the bot host's state directory.">The first sign-in also needs the token from the manage.token file in the bot host's state directory.</p>
         <p class="step-note" data-t="Sign this challenge with your Bazarish account key and paste the signature.">Sign this challenge with your Bazarish account key and paste the signature.</p>
       </div>
       <p class="step-note" id="signNote" hidden data-t="Sign this challenge with your Bazarish account key and paste the signature">Sign this challenge with your Bazarish account key and paste the signature</p>
       <p class="field-label" data-t="Challenge">Challenge</p>
       <pre class="copy" id="challenge"></pre>
+      <div id="tokenField" hidden>
+        <label class="field-label" for="token" data-t="Token">Token</label>
+        <input class="field" id="token" type="password" autocomplete="off">
+      </div>
       <label class="field-label" for="blob" data-t="Signature">Signature</label>
       <textarea class="field field-tall" id="blob" autofocus></textarea>
       <p class="form-footer"><button class="btn" id="signIn" type="button">Sign in</button></p>

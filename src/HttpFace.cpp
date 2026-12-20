@@ -29,6 +29,7 @@
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
+#include <vector>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -919,8 +920,9 @@ std::optional<std::string> HttpFace::admitted(const Face face, const http::Reque
 {
     if (face == Face::eI2p) {
         try {
-            return auth::authorizeRequest(http::collectAuthHeaders(request), nowSeconds(), request.method,
-                request.target, Bytes(request.body.begin(), request.body.end()), admins_.list(), replay_);
+            return auth::authorizeRequestTo(http::collectAuthHeaders(request), manageKey_->identity.fingerprint(),
+                nowSeconds(), request.method, request.target, Bytes(request.body.begin(), request.body.end()),
+                admins_.list(), replay_);
         } catch (const std::exception& error) {
             log::debug("a management call over I2P was refused: {}", error.what());
             return std::nullopt;
@@ -1250,15 +1252,17 @@ void HttpFace::apiRoutes(http::Server& server, const std::string& onlyAccount)
         });
     });
 
-    server.post("/v1/files", [guarded](const http::Request& request) {
-        return guarded(request, [](Account& account, const http::Request& call) {
+    const std::vector<std::filesystem::path> ownDirs
+        = {runtime_.config().stateDir, runtime_.config().path.parent_path()};
+    server.post("/v1/files", [guarded, ownDirs](const http::Request& request) {
+        return guarded(request, [&ownDirs](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             const std::string peer = body.value("peer", std::string());
             const std::string path = body.value("path", std::string());
             if (peer.empty() || path.empty()) {
                 return failure(400, "a file is a \"peer\" and the \"path\" it is read from");
             }
-            const FileCheck source = checkSource(path);
+            const FileCheck source = checkSource(path, ownDirs);
             if (!source.accepted) {
                 return failure(source.refusal, source.problem);
             }
@@ -1267,8 +1271,8 @@ void HttpFace::apiRoutes(http::Server& server, const std::string& onlyAccount)
         });
     });
 
-    server.post("/v1/downloads", [guarded](const http::Request& request) {
-        return guarded(request, [](Account& account, const http::Request& call) {
+    server.post("/v1/downloads", [guarded, ownDirs](const http::Request& request) {
+        return guarded(request, [&ownDirs](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
             const std::string peer = body.value("peer", std::string());
             const std::string messageId = body.value("messageId", std::string());
@@ -1278,7 +1282,7 @@ void HttpFace::apiRoutes(http::Server& server, const std::string& onlyAccount)
                     "a download is a \"peer\", the \"messageId\" of their file and the"
                     " \"path\" it is written to");
             }
-            FileCheck check = checkTarget(path);
+            FileCheck check = checkTarget(path, ownDirs);
             if (check.accepted) {
                 check = account.download(peer, messageId, path);
             }
@@ -1491,7 +1495,8 @@ void HttpFace::operatorRoutes(http::Server& server, const Face face)
     if (face == Face::eI2p) {
         server.post("/ui/admins/join", [this](const http::Request& request) {
             try {
-                const std::string fingerprint = auth::verifyRequest(http::collectAuthHeaders(request), nowSeconds(),
+                const std::string fingerprint = auth::verifyRequestTo(http::collectAuthHeaders(request),
+                    manageKey_->identity.fingerprint(), nowSeconds(),
                     request.method, request.target, Bytes(request.body.begin(), request.body.end()), replay_);
                 const nlohmann::json body = bazarish::parseJson(request.body);
                 admins_.join(body.value("invite", std::string()), fingerprint, nowSeconds());
@@ -1507,8 +1512,9 @@ void HttpFace::operatorRoutes(http::Server& server, const Face face)
         server.post("/ui/login", [this](const http::Request& request) {
             try {
                 const nlohmann::json body = bazarish::parseJson(request.body);
+                const bool local = !localToken_.empty() && request.header(kLocalHeader) == localToken_;
                 const std::string fingerprint = admins_.signIn(body.value("challenge", std::string()),
-                    body.value("blob", std::string()), nowSeconds());
+                    body.value("blob", std::string()), local, nowSeconds());
                 http::Response response = http::jsonResponse({{"ok", true}});
                 response.headers["Set-Cookie"] = std::string(kSessionCookie) + "="
                     + sessions_.issue(fingerprint, nowSeconds()) + "; Path=/; HttpOnly; SameSite=Strict";
