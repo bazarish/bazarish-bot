@@ -622,6 +622,15 @@ try {
         CHECK(edits[0].text == "first, edited");
         CHECK(fake.take("edit", ann).empty());
 
+        client::IncomingMessage hugeEdit = incoming(ann, "edit");
+        hugeEdit.refId = "p1";
+        hugeEdit.text = "huge";
+        engine.onIncoming(hugeEdit);
+        pump(engine);
+        CHECK(fake.take("edit", bob).empty());
+        const std::vector<Sent> hugeTold = fake.take("tell", ann);
+        CHECK(!hugeTold.empty() && hugeTold.back().text == "Too large to relay.");
+
         client::IncomingMessage reaction = incoming(bob, "reaction");
         reaction.refId = "p1";
         reaction.text = "+";

@@ -536,6 +536,14 @@ void GroupEngine::handleLocked(
         if (post && post->author == peer && !post->deleted
             && (post->type == kTypeText || post->type == kTypeImage || isFileLike(post->type))) {
             post->text = message.text;
+            client::RelayedPost sizing = relayedLocked(*post);
+            sizing.author = std::string(kMaxNameCodepoints * kMaxUtf8Bytes, 'x');
+            sizing.after = std::string(kMaxMessageIdBytes, 'x');
+            sizing.sentAt = std::numeric_limits<std::int64_t>::max();
+            if (link_.fitting({sizing}) != 1) {
+                tellLocked(peer, Copy::eTooLarge, {}, actions);
+                return;
+            }
             post->edited = true;
             store_.updatePost(*post);
             (void)store_.appendLog(LogKind::eEdit, post->id);
@@ -1090,14 +1098,27 @@ std::optional<std::function<void()>> GroupEngine::nextRelayLocked(Member& member
         member.cursor = scanned;
         return std::nullopt;
     }
-    const std::size_t fit = link_.fitting(items);
-    if (fit == 0) {
-        throw std::runtime_error("a group log entry does not fit an envelope by itself");
+    std::size_t fit = link_.fitting(items);
+    std::vector<client::RelayedPost>& sentList = listOut_[peer];
+    std::size_t listedLeft = listed;
+    while (fit == 0) {
+        log::error("group: an entry for {} does not fit a message by itself and is skipped", log::redact(peer));
+        if (listedLeft > 0) {
+            sentList.erase(sentList.begin());
+            --listedLeft;
+        } else {
+            member.cursor = std::max(member.cursor, seqs.front());
+        }
+        items.erase(items.begin());
+        seqs.erase(seqs.begin());
+        if (items.empty()) {
+            return std::nullopt;
+        }
+        fit = link_.fitting(items);
     }
     items.resize(fit);
-    std::vector<client::RelayedPost>& sentList = listOut_[peer];
     sentList.erase(
-        sentList.begin(), sentList.begin() + static_cast<std::ptrdiff_t>(std::min(fit, listed)));
+        sentList.begin(), sentList.begin() + static_cast<std::ptrdiff_t>(std::min(fit, listedLeft)));
     return guarded([this, peer, items, watch = done(seqs[fit - 1])]() {
         link_.relay(peer, items, watch);
     });
