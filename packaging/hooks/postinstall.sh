@@ -23,7 +23,7 @@ if [ "$(initSystem)" = none ]; then
     exit 0
 fi
 enableService bazarish-bot
-if ! "$kProgram" --config "$kConfig" --invite; then
+if ! runuser -u bazarish -- "$kProgram" --config "$kConfig" --invite; then
     echo "bazarish-bot: no invitation yet; make one with" \
         "bazarish-bot --config $kConfig --invite" >&2
 fi

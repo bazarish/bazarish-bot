@@ -35,11 +35,13 @@ refused, a client's `user` account among them.
   price is that a server holding several members sees one sender in their
   mailboxes and learns they share a group, though not which. The protocol
   allows this for a group host and nobody else (`docs-main`,
-  `api/Federation.md`).
+  `api/Federation.md`). A member posts at most 30 times a minute; past that the
+  group drops the post and says so once a minute.
 - A **seeder** sends as a bot does. It seeds each user's files from a destination
   of that user's own, made when the user first writes, so the files of different
   users are not linked by address (`docs-main`, `Seeder.md`). The files lie under
-  `.seeder/<account>/` beside the account database.
+  `.seeder/<account>/` beside the account database, at most 100 GiB of them per
+  seeder account, whatever each user's quota.
 
 Contact requests leave from an address of their own in every kind. The shared
 address lives by the same rule as any other: an hour at most, and closed after
@@ -177,8 +179,9 @@ is tried again on the next event. Stopping an account releases its open request
 at once.
 
 Authentication is a bearer token, issued in the web interface under a name and
-shown once. Whoever holds one holds the account, so the listener is on loopback
-unless an administrator moves it deliberately.
+shown once; the service's settings keep only its SHA-256. Whoever holds one holds
+the account, so the listener is on loopback unless an administrator moves it
+deliberately.
 
 An account may also answer its API on an I2P address of its own: one b33
 destination, added and removed by an administrator, never two at once. Its keys
@@ -206,7 +209,7 @@ The management API is one set of routes under `/ui/`, served on two faces:
 The management address is published by the router the accounts use: the
 embedded one, or the one reached over SAM when the config says so. Its keys are
 made on the first start and never leave the host: a backup of the service
-carries neither them nor the local token.
+carries neither them, nor the node key in `manage-node.pem`, nor the local token.
 
 The desktop client reaches the host over the management address; a browser
 reaches the web interface. Both call the same routes and get the same answers.
@@ -280,7 +283,8 @@ incremental vacuum (`client-qt/docs/AccountStorage.md`, Compacting).
 
 The System page exports one zip of the state directory and the config file,
 with a `bazarish-bot-backup.json` manifest naming the format and the version.
-Entries are stored, not deflated, and keep their file modes. Before it is
+Entries are stored, not deflated, and keep their file modes; a restore writes every
+file readable by the service alone. Before it is
 written each account erases its epoch keys that are 30 days past their epoch's
 end (`docs-main`, `Identity.md`, Epoch keys), so the archive carries none of them. While it is
 written every account is closed, so no account database is copied mid-write;

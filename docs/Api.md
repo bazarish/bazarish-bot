@@ -49,7 +49,7 @@ Every refusal is `{"error": "<what was wrong>"}` under one of these codes:
 | `409` | a route the account's kind does not take; a download onto a path that is taken, or of a file already on its way |
 | `413` | a picture over its limit |
 | `415` | a picture that is neither PNG nor JPEG |
-| `429` | 64 event polls are held open already |
+| `429` | 64 event polls are held open already, or 4 by this account |
 | `503` | the account is not open, or it closed while a poll waited |
 
 ## Routes
@@ -183,6 +183,9 @@ The path is absolute and names a regular file on this host; otherwise the answer
 `400` or `404`. A path that leads through a symbolic link is refused with `400`, and one
 among the files of a Bazarish service - under `/var/lib/bazarish`, `/etc/bazarish` or this
 daemon's own state and configuration - with `403`, for reading and for writing alike. The
+file itself is opened without following a link, and only a regular file is read. A file
+carried in a message is written by creating it at the path: if something took the path
+meanwhile, the download fails. The
 package makes `/var/lib/bazarish-bot-files` for the files bots exchange. A file carried
 in the message is read once and kept with the message. A
 larger one is seeded from that path, so it stays there, unchanged, while it is seeded.

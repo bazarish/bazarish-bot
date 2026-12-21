@@ -60,7 +60,7 @@ std::string Admins::signIn(
         }
         admins_.push_back(fingerprint);
         writeLocked();
-        log::info("this bot host is now administered by {}", fingerprint);
+        log::info("this bot host is now administered by {}", log::redact(fingerprint));
         return fingerprint;
     }
     if (std::find(admins_.begin(), admins_.end(), fingerprint) == admins_.end()) {
@@ -81,7 +81,7 @@ void Admins::remove(const std::string& fingerprint, const std::string& asker)
     }
     admins_.erase(found);
     writeLocked();
-    log::info("{} removed the admin {}", asker, fingerprint);
+    log::info("{} removed the admin {}", log::redact(asker), log::redact(fingerprint));
 }
 
 Admins::Invite Admins::invite(const std::int64_t now)
@@ -105,7 +105,7 @@ void Admins::join(const std::string& secret, const std::string& fingerprint, con
         admins_.push_back(fingerprint);
         writeLocked();
     }
-    log::info("{} joined the admins of this host by an invite", fingerprint);
+    log::info("{} joined the admins of this host by an invite", log::redact(fingerprint));
 }
 
 void Admins::writeLocked()

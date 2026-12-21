@@ -6,6 +6,7 @@
 
 #include <bazarish/ConfigFile.hpp>
 #include <bazarish/Crypto.hpp>
+#include <bazarish/Log.hpp>
 
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -36,6 +38,11 @@ try {
     const Identity first = Identity::generate();
     const Identity second = Identity::generate();
     const Identity third = Identity::generate();
+    std::vector<std::string> logged;
+    bazarish::log::setLevel(bazarish::log::Level::eInfo);
+    bazarish::log::setTap([&logged](bazarish::log::Level, std::string_view, const std::string_view message) {
+        logged.emplace_back(message);
+    });
 
     {
         Admins admins(config, {}, consumer);
@@ -64,6 +71,12 @@ try {
         CHECK_THROWS(admins.remove(second.fingerprint(), second.fingerprint()));
         admins.remove(first.fingerprint(), second.fingerprint());
         CHECK(admins.list() == std::vector<std::string>{second.fingerprint()});
+    }
+    bazarish::log::setTap({});
+    CHECK(!logged.empty());
+    for (const std::string& line : logged) {
+        CHECK(line.find(first.fingerprint()) == std::string::npos);
+        CHECK(line.find(second.fingerprint()) == std::string::npos);
     }
 
     const std::vector<std::string> written
