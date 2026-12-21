@@ -71,7 +71,7 @@ try {
             ownCheckFailed = true;
         }
         CHECK(ownCheckFailed);
-        CHECK(misled.linkFailure() == client::LinkFailure::eServerMalformed);
+        CHECK(misled.linkFailure() == client::LinkFailure::eServerMismatch);
         server.stop();
     }
     std::printf("TestServerSide OK\n");
