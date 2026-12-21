@@ -50,7 +50,8 @@ class SeederEngine {
 public:
     using Clock = std::function<std::int64_t()>;
 
-    SeederEngine(const std::filesystem::path& accountFile, SeederLink link, Clock clock);
+    SeederEngine(
+        const std::filesystem::path& accountFile, SeederLink link, Clock clock, std::uint64_t diskCap = kMaxSeederDisk);
     ~SeederEngine();
 
     SeederEngine(const SeederEngine&) = delete;
@@ -134,6 +135,7 @@ private:
     SeederStore store_;
     SeederLink link_;
     Clock clock_;
+    const std::uint64_t diskCap_;
 
     mutable std::mutex mutex_;
     std::map<FileKey, Hosted> hosts_;

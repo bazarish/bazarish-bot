@@ -27,7 +27,9 @@
 #include <bazarish/Portal.hpp>
 
 #include <nlohmann/json.hpp>
+#include <openssl/crypto.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <vector>
 #include <fstream>
@@ -37,6 +39,7 @@
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -51,8 +54,8 @@ constexpr std::size_t kSessionSecretBytes = 32;
 constexpr std::size_t kLocalTokenBytes = 32;
 constexpr const char* kSessionCookie = "bazarish_bot";
 constexpr int kDefaultWaitSeconds = 30;
-// Each held poll is a thread; past this many the caller is told to slow down.
-constexpr std::size_t kMaxHeldPolls = 64;
+constexpr char kCookieSeparator = ';';
+constexpr char kCookieAssign = '=';
 constexpr int kTooManyRequests = 429;
 constexpr int kConflict = 409;
 constexpr int kAccepted = 202;
@@ -111,6 +114,12 @@ std::string backupFileName(const std::string& displayName)
 http::Response failure(const int status, const std::string& message)
 {
     return http::jsonResponse({{"error", message}}, status);
+}
+
+http::Response unstored(http::Response response)
+{
+    response.headers["Cache-Control"] = "no-store";
+    return response;
 }
 
 http::Response avatarResponse(const Account& account)
@@ -372,6 +381,39 @@ std::int64_t longParam(const http::Request& request, const std::string& key)
 
 }  // namespace
 
+std::optional<std::string> pollRefusal(const std::size_t heldByAccount, const std::size_t heldByHost)
+{
+    if (heldByAccount >= kMaxHeldPollsPerAccount) {
+        return "this account already holds " + std::to_string(kMaxHeldPollsPerAccount) + " event polls";
+    }
+    if (heldByHost >= kMaxHeldPolls) {
+        return "too many event polls are held";
+    }
+    return std::nullopt;
+}
+
+std::vector<std::string> cookieValues(const std::string& header, const std::string& name)
+{
+    std::vector<std::string> values;
+    std::size_t at = 0;
+    while (at < header.size()) {
+        std::size_t end = header.find(kCookieSeparator, at);
+        if (end == std::string::npos) {
+            end = header.size();
+        }
+        std::string_view pair(header.data() + at, end - at);
+        while (!pair.empty() && (pair.front() == ' ' || pair.front() == '\t')) {
+            pair.remove_prefix(1);
+        }
+        const std::size_t assign = pair.find(kCookieAssign);
+        if (assign != std::string_view::npos && pair.substr(0, assign) == name) {
+            values.emplace_back(pair.substr(assign + 1));
+        }
+        at = end + 1;
+    }
+    return values;
+}
+
 std::optional<http::Response> HttpFace::answerEvents(const std::shared_ptr<Account>& account,
     const http::Request& request, http::Responder respond)
 {
@@ -385,21 +427,23 @@ std::optional<http::Response> HttpFace::answerEvents(const std::shared_ptr<Accou
     }
     reapPolls(false);
     const std::lock_guard<std::mutex> lock(pollsMutex_);
-    if (polls_.size() >= kMaxHeldPolls) {
-        return failure(kTooManyRequests, "too many event polls are held");
+    const std::size_t heldHere = static_cast<std::size_t>(std::count_if(polls_.begin(), polls_.end(),
+        [&account](const Poll& poll) { return poll.account == account->id(); }));
+    if (const std::optional<std::string> refusal = pollRefusal(heldHere, polls_.size())) {
+        return failure(kTooManyRequests, *refusal);
     }
     const std::shared_ptr<std::atomic<bool>> done = std::make_shared<std::atomic<bool>>(false);
     std::thread poll([account, since, wait, respond = std::move(respond), done]() {
         try {
             const std::vector<Event> events = account->await(since, wait);
-            respond(http::jsonResponse({{"events", eventsJson(events)},
-                {"lastEventId", events.empty() ? since : events.back().id}}));
+            respond(unstored(http::jsonResponse({{"events", eventsJson(events)},
+                {"lastEventId", events.empty() ? since : events.back().id}})));
         } catch (const std::exception& error) {
             respond(failure(503, error.what()));
         }
         done->store(true);
     });
-    polls_.push_back(Poll{std::move(poll), done});
+    polls_.push_back(Poll{std::move(poll), done, account->id()});
     return std::nullopt;
 }
 
@@ -928,19 +972,24 @@ std::optional<std::string> HttpFace::admitted(const Face face, const http::Reque
             return std::nullopt;
         }
     }
-    const std::string cookie = request.cookie(kSessionCookie);
-    if (cookie.empty()) {
-        return std::nullopt;
-    }
-    try {
-        const std::string fingerprint = sessions_.verify(cookie, nowSeconds());
-        if (!admins_.contains(fingerprint)) {
-            return std::nullopt;
+    for (const std::string& cookie : cookieValues(request.header("Cookie"), kSessionCookie)) {
+        try {
+            const std::string fingerprint = sessions_.verify(cookie, nowSeconds());
+            if (admins_.contains(fingerprint)) {
+                return fingerprint;
+            }
+        } catch (const std::exception& error) {
+            log::debug("a session cookie was refused: {}", error.what());
         }
-        return fingerprint;
-    } catch (const std::exception&) {
-        return std::nullopt;
     }
+    return std::nullopt;
+}
+
+bool HttpFace::localTokenGiven(const http::Request& request) const
+{
+    const std::string given = request.header(kLocalHeader);
+    return !localToken_.empty() && given.size() == localToken_.size()
+        && CRYPTO_memcmp(given.data(), localToken_.data(), given.size()) == 0;
 }
 
 std::string HttpFace::manageAddress() const
@@ -1129,7 +1178,7 @@ void HttpFace::apiRoutes(http::Server& server, const std::string& onlyAccount)
             return failure(503, "the account is not open: " + account->status());
         }
         try {
-            return handler(*account, request);
+            return unstored(handler(*account, request));
         } catch (const std::exception& error) {
             return failure(400, error.what());
         }
@@ -1433,7 +1482,7 @@ void HttpFace::operatorRoutes(http::Server& server, const Face face)
             return failure(401, "sign in first");
         }
         try {
-            return handler(request);
+            return unstored(handler(request));
         } catch (const std::exception& error) {
             return failure(400, error.what());
         }
@@ -1456,7 +1505,7 @@ void HttpFace::operatorRoutes(http::Server& server, const Face face)
             state["version"] = kBuildVersion;
             state["you"] = *in;
         }
-        return http::jsonResponse(state);
+        return unstored(http::jsonResponse(state));
     });
 
     server.get("/ui/admins", [this, face](const http::Request& request) {
@@ -1464,7 +1513,7 @@ void HttpFace::operatorRoutes(http::Server& server, const Face face)
         if (!asker) {
             return failure(401, "sign in first");
         }
-        return http::jsonResponse({{"admins", admins_.list()}, {"you", *asker}});
+        return unstored(http::jsonResponse({{"admins", admins_.list()}, {"you", *asker}}));
     });
 
     server.del("/ui/admins/{segment}", [this, face](const http::Request& request) {
@@ -1484,9 +1533,9 @@ void HttpFace::operatorRoutes(http::Server& server, const Face face)
         const auto invite = [this](const http::Request&) {
             const Admins::Invite made = admins_.invite(nowSeconds());
             const std::string link = manageLink(kBotHostKind, front_->address(), manageKeyFingerprint(), made.secret);
-            return http::jsonResponse({{"link", link}, {"expiresAt", made.expiresAt}, {"qr", qr::svg(link)}});
+            return unstored(http::jsonResponse({{"link", link}, {"expiresAt", made.expiresAt}, {"qr", qr::svg(link)}}));
         };
-        if (face == Face::eBrowser && !localToken_.empty() && request.header(kLocalHeader) == localToken_) {
+        if (face == Face::eBrowser && localTokenGiven(request)) {
             return invite(request);
         }
         return operatorOnly(request, invite);
@@ -1512,7 +1561,7 @@ void HttpFace::operatorRoutes(http::Server& server, const Face face)
         server.post("/ui/login", [this](const http::Request& request) {
             try {
                 const nlohmann::json body = bazarish::parseJson(request.body);
-                const bool local = !localToken_.empty() && request.header(kLocalHeader) == localToken_;
+                const bool local = localTokenGiven(request);
                 const std::string fingerprint = admins_.signIn(body.value("challenge", std::string()),
                     body.value("blob", std::string()), local, nowSeconds());
                 http::Response response = http::jsonResponse({{"ok", true}});
@@ -1526,7 +1575,9 @@ void HttpFace::operatorRoutes(http::Server& server, const Face face)
         });
 
         server.post("/ui/logout", [this](const http::Request& request) {
-            sessions_.revoke(request.cookie(kSessionCookie), nowSeconds());
+            for (const std::string& cookie : cookieValues(request.header("Cookie"), kSessionCookie)) {
+                sessions_.revoke(cookie, nowSeconds());
+            }
             http::Response response = http::jsonResponse({{"ok", true}});
             response.headers["Set-Cookie"] = std::string(kSessionCookie) + "=; Path=/; HttpOnly; Max-Age=0";
             return response;
@@ -1738,7 +1789,7 @@ void HttpFace::accountRoutes(http::Server& server, const Face face)
         }
         try {
             const std::shared_ptr<Account> account = runtime_.account(request.captures.at(0));
-            return handler(*account, request);
+            return unstored(handler(*account, request));
         } catch (const std::exception& error) {
             return failure(400, error.what());
         }
@@ -1896,9 +1947,9 @@ void HttpFace::accountRoutes(http::Server& server, const Face face)
             if (name.empty()) {
                 return failure(400, "a token is issued under a name");
             }
-            const ApiToken token = runtime_.settings().issueToken(account.id(), name);
-            return http::jsonResponse({{"name", token.name}, {"token", token.secret},
-                {"createdAt", token.createdAt}});
+            const IssuedToken issued = runtime_.settings().issueToken(account.id(), name);
+            return http::jsonResponse({{"name", issued.token.name}, {"token", issued.secret},
+                {"createdAt", issued.token.createdAt}});
         });
     });
 

@@ -802,6 +802,40 @@ void checkHolds(const fs::path& dir)
     CHECK(filesOf(engine, hal) == 0);
 }
 
+void checkDiskCap(const fs::path& dir)
+{
+    std::int64_t now = 1000;
+    Fake fake;
+    const std::string ann = Identity::generate().fingerprint();
+    const std::string bob = Identity::generate().fingerprint();
+    const Torrent first = torrentOf(dir, "cap-1.bin", 'u');
+    const Torrent second = torrentOf(dir, "cap-2.bin", 'v');
+    const Torrent third = torrentOf(dir, "cap-3.bin", 'w');
+    const auto later = [&now]() { now += kSecondMs; };
+
+    SeederEngine engine(dir / "cap.db", linkFor(fake), [&now]() { return now; }, first.charged + second.charged);
+    engine.setConfig(SeederConfig{true, kRoomyQuota, kManyFiles});
+    engine.onIncoming(seedOf(ann, first));
+    later();
+    engine.onIncoming(seedOf(bob, second));
+    CHECK(filesOf(engine, ann) == 1 && filesOf(engine, bob) == 1);
+
+    fake.take(bob);
+    later();
+    engine.onIncoming(seedOf(bob, third));
+    const std::vector<client::SeederState> states = fake.take(bob);
+    CHECK(states.size() == 1);
+    CHECK(fileIn(states[0], third.infoHash)->phase == client::SeedPhase::eNoRoom);
+    CHECK(filesOf(engine, bob) == 1);
+
+    later();
+    engine.onIncoming(stopOf(ann, first.infoHash, false));
+    CHECK(filesOf(engine, ann) == 0);
+    later();
+    engine.onIncoming(seedOf(bob, third));
+    CHECK(filesOf(engine, bob) == kTwoFiles);
+}
+
 void checkHoldStore(const fs::path& dir)
 {
     const std::int64_t now = 1000;
@@ -857,6 +891,7 @@ try {
     checkUnlockedHost(dir);
     checkLimits(dir);
     checkHolds(dir);
+    checkDiskCap(dir);
     checkHoldStore(dir);
     return 0;
 } catch (...) {

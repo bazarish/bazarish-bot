@@ -22,6 +22,8 @@ inline constexpr std::uint64_t kDefaultSeederQuota = kDefaultSeederQuotaGigabyte
 inline constexpr std::uint64_t kMaxSeederQuota = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
 inline constexpr std::uint64_t kDefaultSeederFileLimit = 1000;
 inline constexpr std::uint64_t kMaxSeederFileLimit = 100000;
+inline constexpr std::uint64_t kMaxSeederDiskGigabytes = 100;
+inline constexpr std::uint64_t kMaxSeederDisk = kMaxSeederDiskGigabytes * kBytesPerGigabyte;
 
 struct SeederConfig {
     bool autoAccept = false;
@@ -71,6 +73,7 @@ public:
     Bytes resume(const std::string& fingerprint, const std::string& infoHash) const;
     void putResume(const std::string& fingerprint, const std::string& infoHash, const Bytes& have);
     std::uint64_t used(const std::string& fingerprint) const;
+    std::uint64_t usedByAll() const;
 
 private:
     Database database_;

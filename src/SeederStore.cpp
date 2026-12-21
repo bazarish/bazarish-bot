@@ -262,4 +262,10 @@ std::uint64_t SeederStore::used(const std::string& fingerprint) const
     return query.step() ? asSize(query.number(0)) : 0;
 }
 
+std::uint64_t SeederStore::usedByAll() const
+{
+    Statement query(database_, "SELECT COALESCE(SUM(size), 0) FROM seeder_files");
+    return query.step() ? asSize(query.number(0)) : 0;
+}
+
 }  // namespace bazarish::bot

@@ -21,8 +21,15 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace bazarish::bot {
+
+inline constexpr std::size_t kMaxHeldPolls = 64;
+inline constexpr std::size_t kMaxHeldPollsPerAccount = 4;
+
+std::optional<std::string> pollRefusal(std::size_t heldByAccount, std::size_t heldByHost);
+std::vector<std::string> cookieValues(const std::string& header, const std::string& name);
 
 class HttpFace {
 public:
@@ -54,6 +61,7 @@ private:
     void accountRoutes(http::Server& server, Face face);
     std::shared_ptr<Account> accountForToken(const http::Request& request) const;
     std::optional<std::string> admitted(Face face, const http::Request& request);
+    bool localTokenGiven(const http::Request& request) const;
     std::optional<http::Response> answerEvents(const std::shared_ptr<Account>& account,
         const http::Request& request, http::Responder respond);
     void reapPolls(bool all);
@@ -61,6 +69,7 @@ private:
     struct Poll {
         std::thread thread;
         std::shared_ptr<std::atomic<bool>> done;
+        std::string account;
     };
 
     Runtime& runtime_;

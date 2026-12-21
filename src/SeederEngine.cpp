@@ -67,11 +67,12 @@ client::SeedFileState fileState(
 
 }  // namespace
 
-SeederEngine::SeederEngine(const fs::path& accountFile, SeederLink link, Clock clock)
+SeederEngine::SeederEngine(const fs::path& accountFile, SeederLink link, Clock clock, const std::uint64_t diskCap)
     : root_(accountFile.parent_path() / ".seeder" / accountFile.stem())
     , store_(accountFile)
     , link_(std::move(link))
     , clock_(std::move(clock))
+    , diskCap_(diskCap)
 {
 }
 
@@ -244,7 +245,8 @@ void SeederEngine::seedLocked(const SeederUser& user, const client::IncomingMess
         return;
     }
     const std::uint64_t charged = meta.length + request.torrentFile.size();
-    if (!roomLocked(user, charged, 1, nowMs)) {
+    const std::uint64_t usedByAll = store_.usedByAll();
+    if (!roomLocked(user, charged, 1, nowMs) || usedByAll > diskCap_ || charged > diskCap_ - usedByAll) {
         newsLocked(user.fingerprint, {infoHash, client::SeedPhase::eNoRoom, 0, 0});
         return;
     }

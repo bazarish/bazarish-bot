@@ -27,6 +27,7 @@ enum class Copy {
     eAdminRevoked,
     ePostingClosed,
     eTooLarge,
+    eTooFast,
     eButtonAllow,
     eButtonDecline,
     eButtonContactOn,

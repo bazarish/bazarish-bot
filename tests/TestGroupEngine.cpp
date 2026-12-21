@@ -462,6 +462,44 @@ void checkFileOffers(const fs::path& dir)
     CHECK(fake.seedAsks.back() == std::make_pair(ann, ticket.infoHash));
 }
 
+void checkPostRate(const fs::path& dir)
+{
+    std::int64_t now = 1000;
+    Fake fake;
+    GroupEngine engine(dir / "rate.db", linkFor(fake), [&now]() { return now; });
+    const std::string ann = "fp-ann";
+    const std::string bea = "fp-bea";
+    const std::string kTooFast = "Too many posts. Wait a minute.";
+    join(engine, fake, ann, "Ann");
+    join(engine, fake, bea, "Bea");
+    pump(engine);
+    fake.forget();
+    const auto postsBy = [&engine](const std::string& author) {
+        const std::vector<Post> posts = engine.posts(std::numeric_limits<std::int64_t>::max());
+        return static_cast<std::size_t>(std::count_if(
+            posts.begin(), posts.end(), [&author](const Post& post) { return post.author == author; }));
+    };
+
+    for (std::size_t post = 0; post < kMaxPostsPerWindow; ++post) {
+        engine.onIncoming(textFrom(ann, "post", "rate-" + std::to_string(post)));
+    }
+    CHECK(fake.take("tell", ann).empty());
+    CHECK(postsBy(ann) == kMaxPostsPerWindow);
+    engine.onIncoming(textFrom(ann, "post", "rate-over"));
+    engine.onIncoming(textFrom(ann, "post", "rate-over-again"));
+    const std::vector<Sent> told = fake.take("tell", ann);
+    CHECK(told.size() == 1 && told[0].text == kTooFast);
+    CHECK(postsBy(ann) == kMaxPostsPerWindow);
+    engine.onIncoming(textFrom(bea, "post", "rate-bea"));
+    CHECK(postsBy(bea) == 1);
+    CHECK(fake.take("tell", bea).empty());
+
+    now += kPostWindowMs;
+    engine.onIncoming(textFrom(ann, "post", "rate-later"));
+    CHECK(fake.take("tell", ann).empty());
+    CHECK(postsBy(ann) == kMaxPostsPerWindow + 1);
+}
+
 }  // namespace
 
 int main()
@@ -1291,6 +1329,7 @@ try {
     checkMemberList(dir);
     checkListInParts(dir);
     checkFileOffers(dir);
+    checkPostRate(dir);
     std::printf("TestGroupEngine passed\n");
     return 0;
 } catch (...) {

@@ -39,6 +39,7 @@ const Entry kEntries[] = {
     {Copy::eAdminRevoked, {"You are no longer an admin.", "Вы больше не админ.", "Ya no tienes rol de administrador.", "你不再是管理员。", "لم تعد مشرفًا."}},
     {Copy::ePostingClosed, {"Only admins post here.", "Писать здесь могут только админы.", "Aquí solo publican los administradores.", "这里只有管理员可以发言。", "النشر هنا للمشرفين فقط."}},
     {Copy::eTooLarge, {"Too large to relay.", "Слишком большое для пересылки.", "Demasiado grande para reenviarlo.", "内容太大，无法转发。", "أكبر من أن يُعاد إرساله."}},
+    {Copy::eTooFast, {"Too many posts. Wait a minute.", "Слишком много сообщений. Подождите минуту.", "Demasiadas publicaciones. Espera un minuto.", "发言太频繁，请稍等一分钟。", "منشورات كثيرة جدًا. انتظر دقيقة."}},
     {Copy::eButtonAllow, {"Allow", "Разрешить", "Permitir", "允许", "سماح"}},
     {Copy::eButtonDecline, {"Decline", "Отклонить", "Rechazar", "拒绝", "رفض"}},
     {Copy::eButtonContactOn, {"Accept contact requests", "Принимать запросы контакта", "Aceptar solicitudes de contacto", "接受联系请求", "قبول طلبات التواصل"}},

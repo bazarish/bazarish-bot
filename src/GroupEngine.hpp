@@ -30,6 +30,8 @@ inline constexpr std::int64_t kDeadAfterMs = kDeadAfterDays * kMsPerDay;
 inline constexpr std::int64_t kContactAskEveryMs = kMsPerDay;
 inline constexpr std::int64_t kLeastPostsKept = 10;
 inline constexpr std::size_t kMaxRelaysInFlight = 16;
+inline constexpr std::int64_t kPostWindowMs = 60 * 1000;
+inline constexpr std::size_t kMaxPostsPerWindow = 30;
 
 struct GroupLink {
     using Outcome = std::function<void(const client::OutboundCourier::Outcome&)>;
@@ -128,6 +130,7 @@ private:
     std::string chatDescriptor(const Member& member) const;
     std::string text(Copy key, const std::vector<std::string>& values = {}) const;
     bool writesLocked(const Member& member) const;
+    bool postAllowedLocked(const std::string& fingerprint, Actions& actions);
     void saveLocked(const Member& member);
     void deliveredLocked(const std::string& fingerprint, std::int64_t seq,
         const client::OutboundCourier::Outcome& outcome);
@@ -162,6 +165,12 @@ private:
     std::set<std::string> renaming_;
     std::map<std::string, std::string> joinRequests_;
     std::map<std::string, std::int64_t> seedAskedAt_;
+    struct PostWindow {
+        std::int64_t startedAt = 0;
+        std::size_t posts = 0;
+        bool told = false;
+    };
+    std::map<std::string, PostWindow> postWindows_;
     // Member list letters waiting for the member's next relay, and the log seq they reflect.
     std::map<std::string, std::vector<client::RelayedPost>> listOut_;
     std::map<std::string, std::int64_t> listThrough_;

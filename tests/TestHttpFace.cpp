@@ -81,10 +81,26 @@ bool says(const http::ClientResponse& response, const int status, const std::str
     return response.status == status && response.body.find(words) != std::string::npos;
 }
 
+void checkHelpers()
+{
+    using bazarish::bot::cookieValues;
+    using bazarish::bot::kMaxHeldPolls;
+    using bazarish::bot::kMaxHeldPollsPerAccount;
+    using bazarish::bot::pollRefusal;
+    CHECK(cookieValues("a=1; bazarish_bot=x;\tbazarish_bot=y; bazarish_botz=q; bazarish_bot", "bazarish_bot")
+        == (std::vector<std::string>{"x", "y"}));
+    CHECK(cookieValues("", "bazarish_bot").empty());
+    CHECK(!pollRefusal(0, 0));
+    CHECK(!pollRefusal(kMaxHeldPollsPerAccount - 1, kMaxHeldPolls - 1));
+    CHECK(pollRefusal(kMaxHeldPollsPerAccount, 0));
+    CHECK(pollRefusal(0, kMaxHeldPolls));
+}
+
 }  // namespace
 
 int main()
 try {
+    checkHelpers();
     const testutil::ScratchDir scratch("bot-face");
     const fs::path& dir = scratch.path();
     bazarish::bot::Config config;
@@ -185,9 +201,23 @@ try {
         CHECK(says(call(port, "POST", base + "/reactions", cookie, R"({"peer":"p"})"),
             kBadRequest, "a reaction is"));
         CHECK(call(port, "GET", base + "/messages?peer=p", cookie).status != kUnauthorized);
+        const std::string session = cookie.at("Cookie");
+        for (const std::string& jar : {"bazarish_bot=tossed; " + session, session + "; bazarish_bot=tossed",
+                 "other=1; " + session + "; " + session}) {
+            const http::ClientResponse tossed = call(port, "GET", base, Headers{{"Cookie", jar}});
+            CHECK(tossed.status == kOk);
+            CHECK(tossed.headers.at("cache-control") == "no-store");
+        }
+        CHECK(call(port, "GET", base, Headers{{"Cookie", "bazarish_bot=tossed"}}).status == kUnauthorized);
+        const http::ClientResponse backup = call(port, "GET", "/ui/system/backup", cookie);
+        CHECK(backup.status == kOk);
+        CHECK(backup.headers.at("cache-control") == "no-store");
         CHECK(nlohmann::json::parse(call(port, "GET", base, cookie).body).at("history") == true);
         runtime.settings().rememberAccount(
             id, "fp-face", bazarish::bot::Settings::AccountKind::eBot);
+        const http::ClientResponse status = call(port, "GET", "/v1/status", bearer);
+        CHECK(status.status == kOk);
+        CHECK(status.headers.at("cache-control") == "no-store");
         CHECK(call(port, "POST", base, cookie, R"({"action":"history","keeps":false})").status
             == kOk);
         CHECK(!runtime.settings().keepsHistory(id));
@@ -253,8 +283,13 @@ try {
         CHECK(call(port, "POST", "/ui/admins/invites").status == kUnauthorized);
         CHECK(call(port, "POST", "/ui/admins/invites", {{"X-Bazarish-Local", "wrong"}}).status == kUnauthorized);
         const std::string token = readText(config.stateDir / "manage.token");
-        const nlohmann::json invite = bazarish::parseJson(
-            call(port, "POST", "/ui/admins/invites", {{"X-Bazarish-Local", token}}).body);
+        const http::ClientResponse invited = call(port, "POST", "/ui/admins/invites", {{"X-Bazarish-Local", token}});
+        CHECK(invited.headers.at("cache-control") == "no-store");
+        CHECK(call(port, "POST", "/ui/admins/invites", {{"X-Bazarish-Local", token + "0"}}).status
+            == kUnauthorized);
+        CHECK(call(port, "POST", "/ui/admins/invites", {{"X-Bazarish-Local", token.substr(1)}}).status
+            == kUnauthorized);
+        const nlohmann::json invite = bazarish::parseJson(invited.body);
         const std::string link = invite.at("link").get<std::string>();
         CHECK(link.starts_with("https://bazari.sh/#bots?v=1&dest=" + face.manageAddress() + "&key="
             + face.manageKeyFingerprint() + "&invite="));

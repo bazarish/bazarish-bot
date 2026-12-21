@@ -682,6 +682,9 @@ void GroupEngine::postLocked(Member& member, const client::IncomingMessage& mess
         log::warn("group: a post without a fresh id was dropped");
         return;
     }
+    if (!postAllowedLocked(member.fingerprint, actions)) {
+        return;
+    }
     if (!prefetched.fits) {
         tellLocked(member.fingerprint, Copy::eTooLarge, {}, actions);
         return;
@@ -711,6 +714,24 @@ void GroupEngine::postLocked(Member& member, const client::IncomingMessage& mess
     }
     (void)store_.addPost(std::move(post));
     markStaleLocked(false);
+}
+
+bool GroupEngine::postAllowedLocked(const std::string& fingerprint, Actions& actions)
+{
+    const std::int64_t now = clock_();
+    PostWindow& window = postWindows_[fingerprint];
+    if (now - window.startedAt >= kPostWindowMs) {
+        window = PostWindow{now, 0, false};
+    }
+    if (window.posts < kMaxPostsPerWindow) {
+        ++window.posts;
+        return true;
+    }
+    if (!window.told) {
+        window.told = true;
+        tellLocked(fingerprint, Copy::eTooFast, {}, actions);
+    }
+    return false;
 }
 
 void GroupEngine::askSeedLocked(const std::string& infoHash, Actions& actions)
