@@ -657,11 +657,6 @@ body.centred {
     margin-left: 0;
 }
 
-.row-detail {
-    padding: 0.6rem 0.9rem 0.9rem;
-    border-bottom: 1px solid var(--bz-line);
-}
-
 .row > .row-button {
     align-self: stretch;
     min-height: 0;
@@ -807,6 +802,14 @@ body.centred {
     margin-top: 1rem;
 }
 
+.view > .view-status {
+    margin: 0.6rem 0 1rem;
+}
+
+.view > .view-status:empty {
+    margin: 0 0 1rem;
+}
+
 .tab-bar {
     display: flex;
     flex-wrap: wrap;
@@ -846,6 +849,14 @@ body.centred {
 
 .tab-panel > :first-child {
     margin-top: 0;
+}
+
+.tab-panel > * + .rows:not(:empty) {
+    margin-top: 1rem;
+}
+
+.btn-copy + a.hint {
+    margin-left: 0.75rem;
 }
 
 a.btn {
@@ -928,6 +939,11 @@ textarea.field {
     white-space: pre-wrap;
     word-break: break-all;
     user-select: all;
+}
+
+.block > .copy {
+    max-height: 9rem;
+    overflow-y: auto;
 }
 
 .btn {

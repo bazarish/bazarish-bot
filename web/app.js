@@ -16,6 +16,7 @@ let aliasToAdd = "";
 let chatDraws = 0;
 let threadDraws = 0;
 let polling = 0;
+let rendering = 0;
 
 const kReactions = ["\u{1F44D}", "❤️", "\u{1F602}", "\u{1F389}", "\u{1F440}", "✅"];
 const kPollMs = 1000;
@@ -542,11 +543,10 @@ function tabbed(cards) {
             tabs[next].focus();
         };
         title.remove();
-        const panel = node("div", "tab-panel");
-        panel.setAttribute("role", "tabpanel");
-        panel.append(...card.childNodes);
+        card.className = "tab-panel";
+        card.setAttribute("role", "tabpanel");
         tabs.push(tab);
-        panels.push(panel);
+        panels.push(card);
         bar.append(tab);
     });
     box.append(bar, ...panels);
@@ -897,7 +897,7 @@ async function viewContacts() {
         };
         rows.append(row);
     }
-    const failure = node("p", "hint");
+    const failure = node("p", "hint view-status");
     view.append(rows, failure);
 
     const add = node("article", "panel-box");
@@ -1020,7 +1020,7 @@ async function viewAliases() {
     let lastDepositCheck = 0;
     let buyUsd = 0;
 
-    const status = node("p", "hint");
+    const status = node("p", "hint view-status");
     const summary = node("article", "panel-box");
     const balance = node("p", "view-title");
     const shortNote = node("p", "hint");
@@ -1148,13 +1148,8 @@ async function viewAliases() {
         }
     };
 
-    const givingForms = {};
-    const givingFor = (alias) => {
-        if (givingForms[alias]) {
-            return givingForms[alias];
-        }
-        const giving = node("div", "row-detail");
-        giving.hidden = true;
+    const giveAway = (alias) => {
+        const giving = node("dialog", "form-sheet");
         const receiving = node("input", "field");
         receiving.type = "text";
         const offerCode = node("div");
@@ -1167,15 +1162,22 @@ async function viewAliases() {
                 offerCode.replaceChildren(codeBox(done.code));
             });
         };
+        const close = node("button", "btn btn-quiet", t("Close"));
+        close.type = "button";
+        close.onclick = () => giving.close();
         const offerFooter = node("p", "form-footer");
-        offerFooter.append(makeOffer);
-        giving.append(node("p", "hint", t("Ask the receiver for a receiving code and make an offer code from it")),
+        offerFooter.append(close, makeOffer);
+        giving.append(node("p", "block-title", t("Give away")),
+            node("p", "hint", t("Ask the receiver for a receiving code and make an offer code from it")),
             node("label", "field-label", t("Receiving code")), receiving, offerFooter, offerCode);
-        givingForms[alias] = giving;
-        return giving;
+        giving.onclose = () => giving.remove();
+        document.body.append(giving);
+        giving.showModal();
     };
 
     const drawHeld = () => {
+        const openMenu = rows.querySelector(".row-menu[open]");
+        const openAlias = openMenu === null ? null : openMenu.dataset.alias;
         rows.textContent = "";
         if (state.aliases.length === 0) {
             rows.append(node("p", "empty", t("No aliases yet")));
@@ -1187,23 +1189,32 @@ async function viewAliases() {
             name.dataset.copy = kAliasSigil + aliasFull(alias);
             keys.append(name, node("span", "row-dest", aliasState(alias)));
             const actions = node("span", "row-actions");
-            row.append(keys, actions);
             const toggle = node("button", "btn btn-copy row-button",
                 alias.resolving ? t("Point nowhere") : t("Point here"));
             toggle.disabled = busy();
             toggle.onclick = () => act({alias: alias.alias, resolving: !alias.resolving});
-            const renew = node("button", "btn btn-copy row-button", t("Renew for a year"));
+            const menu = rowMenu();
+            menu.box.dataset.alias = alias.alias;
+            menu.box.open = alias.alias === openAlias;
+            const renew = node("button", "row-menu-item", t("Renew for a year"));
+            renew.type = "button";
             renew.title = t("%1 USD a year", alias.priceUsd);
             renew.disabled = busy() || walletOf().balanceUsd === undefined
                 || walletOf().balanceUsd < alias.priceUsd;
-            renew.onclick = () => act({action: "renew", subject: alias.alias});
-            const give = node("button", "btn btn-quiet btn-copy row-button", t("Give away"));
-            actions.append(toggle, renew, give);
-            const giving = givingFor(alias.alias);
-            give.onclick = () => {
-                giving.hidden = !giving.hidden;
+            renew.onclick = () => {
+                menu.box.open = false;
+                act({action: "renew", subject: alias.alias});
             };
-            rows.append(row, giving);
+            const give = node("button", "row-menu-item", t("Give away"));
+            give.type = "button";
+            give.onclick = () => {
+                menu.box.open = false;
+                giveAway(alias.alias);
+            };
+            menu.list.append(renew, give);
+            actions.append(toggle);
+            row.append(keys, actions, menu.box);
+            rows.append(row);
         }
         decorateCopies(rows);
         check.disabled = state.checking;
@@ -1451,7 +1462,7 @@ async function viewAliases() {
             }
             return;
         }
-        if (Date.now() - lastDepositCheck >= kDepositCheckMs) {
+        if (deposit.takeable === 0 && Date.now() - lastDepositCheck >= kDepositCheckMs) {
             lastDepositCheck = Date.now();
             act({action: "deposit.check", subject: deposit.id});
         }
@@ -3276,8 +3287,13 @@ const views = {
 
 async function render() {
     polling++;
+    const mine = ++rendering;
+    const superseded = () => mine !== rendering;
     try {
         accounts = await call("GET", "/ui/accounts");
+        if (superseded()) {
+            return;
+        }
         const route = currentRoute();
         if (route.account !== accountId) {
             accountId = route.account;
@@ -3288,6 +3304,9 @@ async function render() {
             lastEventId = 0;
         }
         await drawSidebar();
+        if (superseded()) {
+            return;
+        }
         const summary = accounts.find((account) => account.id === accountId);
         const needsOpen = ["chats", "contacts", "aliases", "publicity", "sign", "api", "group", "members",
             "requests", "posts", "seeder"].includes(route.view);
@@ -3308,7 +3327,11 @@ async function render() {
                 }
             }
         }
-        content().replaceChildren(await views[route.view]());
+        const drawn = await views[route.view]();
+        if (superseded()) {
+            return;
+        }
+        content().replaceChildren(drawn);
         if (route.view === "chats") {
             await drawChats();
             await drawThread();
@@ -3318,6 +3341,9 @@ async function render() {
             watch(accountId);
         }
     } catch (error) {
+        if (superseded()) {
+            return;
+        }
         const failed = node("section", "view");
         failed.append(node("h1", "view-title", t("Something went wrong")));
         failed.append(node("p", "hint error-text", error.message));
