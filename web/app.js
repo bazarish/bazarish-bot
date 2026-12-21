@@ -1305,6 +1305,7 @@ async function viewAliases() {
         const all = walletOf().deposits;
         depositList.textContent = "";
         if (all.length > 1) {
+            const shown = currentDeposit();
             for (const deposit of all) {
                 const row = node("div", "row");
                 const keys = node("span", "row-keys");
@@ -1323,6 +1324,7 @@ async function viewAliases() {
                         act({action: "deposit.remove", subject: deposit.id});
                     }
                 };
+                pick.hidden = deposit.id === shown.id;
                 row.append(keys, pick, remove);
                 depositList.append(row);
             }
