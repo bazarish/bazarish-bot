@@ -1229,7 +1229,9 @@ async function viewAliases() {
         if (deposit === null) {
             depositPay.textContent = "";
             payAsked = "";
-            depositBox.append(node("p", "empty", t("No deposits yet")));
+            if (state.wallet) {
+                depositBox.append(node("p", "empty", t("No deposits yet")));
+            }
             return;
         }
         depositBox.append(node("label", "field-label", t("Deposit address")));
