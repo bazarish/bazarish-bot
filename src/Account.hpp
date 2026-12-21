@@ -235,12 +235,13 @@ private:
     SeederLink seederLink();
     void refuseOwnFingerprint(const std::string& peer) const;
     void noteAliases(const client::Session& session);
-    void noteAliasWallet(client::Session& session, bool withNewest);
-    void serviceAliases(client::Session& session);
+    client::Session::AliasHold aliasHold();
+    void noteAliasWallet(client::Session::AliasWork& work, bool withNewest);
+    bool serviceAliases(client::Session::AliasWork& work);
     void startAliasErrand(client::Session::AliasErrandContext context, bool byHand);
     void runAliasErrand(const client::Session::AliasErrandContext& context);
     void runAliasAction(const AliasAction& request);
-    AliasOutcome performAliasAction(client::Session& session, const AliasAction& request);
+    AliasOutcome performAliasAction(client::Session::AliasWork& work, const AliasAction& request);
 
     const std::string id_;
     const std::filesystem::path accountFile_;
@@ -275,6 +276,7 @@ private:
     std::atomic<std::int64_t> lastAliasErrandMs_{0};
     std::int64_t lastRenewalMs_ = 0;
     std::mutex errandMutex_;
+    std::mutex aliasWorkMutex_;
     std::thread aliasErrand_;
     std::thread aliasAction_;
     bool aliasActionRunning_ = false;

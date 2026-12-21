@@ -1412,21 +1412,21 @@ void Account::noteAliases(const client::Session& session)
     aliases_.renewalShort = renewalShort(aliases_.held, aliases_.wallet);
 }
 
-void Account::noteAliasWallet(client::Session& session, const bool withNewest)
+void Account::noteAliasWallet(client::Session::AliasWork& work, const bool withNewest)
 {
-    if (!session.isPrimary()) {
+    if (!work.primary()) {
         return;
     }
     AliasWallet wallet;
-    wallet.balanceUsd = session.aliasBalanceUsd();
-    wallet.ready = session.aliasWalletReady();
-    std::vector<client::Session::AliasDeposit> listed = session.aliasDeposits();
+    wallet.balanceUsd = work.aliasBalanceUsd();
+    wallet.ready = work.aliasWalletReady();
+    std::vector<client::Session::AliasDeposit> listed = work.aliasDeposits();
     std::reverse(listed.begin(), listed.end());
     std::optional<client::Session::AliasDeposit> newest;
     if (withNewest && !listed.empty()) {
-        newest = session.aliasDepositState(listed.front().id);
+        newest = work.aliasDepositState(listed.front().id);
     }
-    for (const client::Session::AliasGift& gift : session.aliasGifts()) {
+    for (const client::Session::AliasGift& gift : work.aliasGifts()) {
         wallet.gifts.push_back({gift.id, gift.usd, gift.at, gift.until});
     }
     const std::int64_t now = nowSeconds();
@@ -1463,46 +1463,59 @@ void Account::noteAliasWallet(client::Session& session, const bool withNewest)
     aliases_.renewalShort = renewalShort(aliases_.held, aliases_.wallet);
 }
 
-void Account::serviceAliases(client::Session& session)
+client::Session::AliasHold Account::aliasHold()
+{
+    return [this](const std::function<void(client::Session&)>& step) {
+        if (stopping_) {
+            throw std::runtime_error("the account is closing");
+        }
+        const std::lock_guard<std::mutex> lock(sessionMutex_);
+        step(openSession());
+    };
+}
+
+bool Account::serviceAliases(client::Session::AliasWork& work)
 {
     try {
-        if (session.aliasFinishOpen()) {
+        if (work.aliasFinishOpen()) {
             log::info("account {}: alias wallet: unfinished operations settled", id_);
         }
     } catch (const std::exception& error) {
         log::info("account {}: alias wallet operations still unfinished: {}", id_, error.what());
     }
     try {
-        if (session.rereadAliasCellIfDue()) {
+        if (work.rereadAliasCellIfDue()) {
             log::info("account {}: alias wallet: cell reread after another device wrote it", id_);
         }
     } catch (const std::exception& error) {
         log::info("account {}: alias wallet cell not reread: {}", id_, error.what());
     }
     try {
-        (void)session.pushAliasDescriptor();
+        (void)work.pushAliasDescriptor();
     } catch (const std::exception& error) {
         log::info("account {}: aliases not updated: {}", id_, error.what());
     }
     try {
-        if (const std::size_t exchanged = session.refreshAliasTokens(); exchanged != 0) {
+        if (const std::size_t exchanged = work.refreshAliasTokens(); exchanged != 0) {
             log::info("account {}: alias wallet: {} tokens moved to the current keys", id_, exchanged);
         }
     } catch (const std::exception& error) {
         log::info("account {}: alias wallet tokens not refreshed: {}", id_, error.what());
     }
     try {
-        if (session.writeAliasCellIfDue()) {
+        if (work.writeAliasCellIfDue()) {
             log::info("account {}: alias wallet: cell written", id_);
         }
     } catch (const std::exception& error) {
         log::info("account {}: alias wallet cell not written: {}", id_, error.what());
     }
     try {
-        noteAliasWallet(session, false);
+        noteAliasWallet(work, false);
     } catch (const std::exception& error) {
         log::info("account {}: alias wallet not read: {}", id_, error.what());
+        return false;
     }
+    return true;
 }
 
 void Account::checkAliases()
@@ -1548,8 +1561,9 @@ void Account::runAliasAction(const AliasAction& request)
     outcome.action = request.action;
     outcome.subject = request.subject;
     try {
-        const std::lock_guard<std::mutex> lock(sessionMutex_);
-        outcome = performAliasAction(openSession(), request);
+        const std::lock_guard<std::mutex> lock(aliasWorkMutex_);
+        client::Session::AliasWork work(aliasHold());
+        outcome = performAliasAction(work, request);
         outcome.ok = true;
     } catch (const std::exception& error) {
         outcome.ok = false;
@@ -1563,7 +1577,7 @@ void Account::runAliasAction(const AliasAction& request)
     aliases_.done = std::move(outcome);
 }
 
-Account::AliasOutcome Account::performAliasAction(client::Session& session, const AliasAction& request)
+Account::AliasOutcome Account::performAliasAction(client::Session::AliasWork& work, const AliasAction& request)
 {
     AliasOutcome outcome;
     outcome.action = request.action;
@@ -1571,25 +1585,25 @@ Account::AliasOutcome Account::performAliasAction(client::Session& session, cons
     bool withNewest = false;
     const std::string& action = request.action;
     if (action == kAliasRefresh) {
-        if (session.isPrimary()) {
-            (void)session.aliasRereadNow();
-            (void)session.settleOfferedAliases();
+        if (work.primary()) {
+            (void)work.aliasRereadNow();
+            (void)work.settleOfferedAliases();
         }
         withNewest = true;
     } else if (action == kAliasPoint) {
-        session.setAliasBinding(request.subject, request.on);
+        work.setAliasBinding(request.subject, request.on);
     } else if (action == kDepositOpen) {
-        (void)session.aliasOpenDeposit();
+        (void)work.aliasOpenDeposit();
         withNewest = true;
     } else if (action == kDepositQuote) {
-        const client::Session::AliasQuote quoted = session.aliasDepositQuote(request.subject);
+        const client::Session::AliasQuote quoted = work.aliasDepositQuote(request.subject);
         const std::lock_guard<std::mutex> lock(stateMutex_);
         AliasDeposit& seen = aliasDepositsSeen_[request.subject];
         seen.microUsdPerXmr = quoted.microUsdPerXmr;
         seen.quoteUntil = nowSeconds() + static_cast<std::int64_t>(quoted.seconds);
     } else if (action == kDepositCheck) {
         try {
-            const client::Session::AliasDeposit state = session.aliasDepositState(request.subject);
+            const client::Session::AliasDeposit state = work.aliasDepositState(request.subject);
             const std::lock_guard<std::mutex> lock(stateMutex_);
             AliasDeposit& seen = aliasDepositsSeen_[request.subject];
             takeDepositState(seen, state);
@@ -1603,39 +1617,39 @@ Account::AliasOutcome Account::performAliasAction(client::Session& session, cons
             throw;
         }
     } else if (action == kDepositRedeem) {
-        outcome.usd = session.aliasRedeem(request.subject);
-        const client::Session::AliasDeposit state = session.aliasDepositState(request.subject);
+        outcome.usd = work.aliasRedeem(request.subject);
+        const client::Session::AliasDeposit state = work.aliasDepositState(request.subject);
         const std::lock_guard<std::mutex> lock(stateMutex_);
         aliasDepositsSeen_.clear();
         takeDepositState(aliasDepositsSeen_[request.subject], state);
     } else if (action == kDepositRemove) {
-        session.aliasRemoveDeposit(request.subject);
+        work.aliasRemoveDeposit(request.subject);
         const std::lock_guard<std::mutex> lock(stateMutex_);
         aliasDepositsSeen_.erase(request.subject);
     } else if (action == kAliasBuy) {
-        session.aliasBuy(request.subject, kAliasTermYears);
+        work.aliasBuy(request.subject, kAliasTermYears);
     } else if (action == kAliasRenew) {
-        session.aliasRenew(request.subject, kAliasTermYears);
+        work.aliasRenew(request.subject, kAliasTermYears);
     } else if (action == kAliasReceive) {
-        outcome.code = session.aliasReceivingCode(request.subject);
+        outcome.code = work.aliasReceivingCode(request.subject);
     } else if (action == kAliasOffer) {
-        outcome.code = session.aliasOffer(request.subject, request.code);
+        outcome.code = work.aliasOffer(request.subject, request.code);
     } else if (action == kAliasAccept) {
-        session.aliasAccept(request.subject, request.code);
+        work.aliasAccept(request.subject, request.code);
     } else if (action == kTokensGive) {
-        outcome.code = session.aliasGiveTokens(request.usd);
+        outcome.code = work.aliasGiveTokens(request.usd);
         outcome.usd = request.usd;
     } else if (action == kTokensTake) {
-        outcome.usd = session.aliasTakeTokens(request.code);
+        outcome.usd = work.aliasTakeTokens(request.code);
     } else if (action == kGiftCode) {
-        outcome.code = session.aliasGiftCode(request.subject);
+        outcome.code = work.aliasGiftCode(request.subject);
     } else if (action == kGiftReturn) {
-        outcome.usd = session.aliasTakeBack(request.subject);
+        outcome.usd = work.aliasTakeBack(request.subject);
     } else {
         throw std::logic_error("an alias action that was not checked");
     }
-    noteAliases(session);
-    noteAliasWallet(session, withNewest);
+    aliasHold()([this](const client::Session& session) { noteAliases(session); });
+    noteAliasWallet(work, withNewest);
     return outcome;
 }
 
@@ -1696,24 +1710,28 @@ void Account::runAliasErrand(const client::Session::AliasErrandContext& context)
     std::string note = result.error;
     if (result.ok) {
         try {
-            const std::lock_guard<std::mutex> lock(sessionMutex_);
-            if (session_ != nullptr) {
-                aliasesAnswered_ = true;
-                const std::size_t liveBefore = liveAliases(*session_);
-                session_->applyAliasErrand(result);
-                serviceAliases(*session_);
-                noteAliases(*session_);
-                if (session_->aliasNames().empty()) {
+            const std::lock_guard<std::mutex> lock(aliasWorkMutex_);
+            const client::Session::AliasHold hold = aliasHold();
+            std::size_t liveBefore = 0;
+            hold([&result, &liveBefore](client::Session& session) {
+                liveBefore = liveAliases(session);
+                session.applyAliasErrand(result);
+            });
+            client::Session::AliasWork work(hold);
+            aliasesAnswered_ = serviceAliases(work);
+            hold([this, liveBefore, &ok, &note](const client::Session& session) {
+                noteAliases(session);
+                if (session.aliasNames().empty()) {
                     note = "No alias is registered to this account";
-                } else if (liveAliases(*session_) > liveBefore) {
+                } else if (liveAliases(session) > liveBefore) {
                     note = "The aliases now point here";
-                } else if (session_->aliasUpdatePending()) {
+                } else if (session.aliasUpdatePending()) {
                     ok = false;
                     note = "The registry did not take the update. It will be tried again.";
                 } else {
                     note = "The aliases are up to date";
                 }
-            }
+            });
         } catch (const std::exception& error) {
             ok = false;
             note = error.what();
