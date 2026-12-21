@@ -253,7 +253,7 @@ private:
     std::unique_ptr<client::Session> session_;
     std::shared_ptr<Transcript> transcript_;
     std::shared_ptr<Transfers> transfers_;
-    const std::shared_ptr<const client::FileSource> files_ = client::localFiles();
+    const std::shared_ptr<const client::FileSource> files_ = noFollowFiles();
     std::shared_ptr<GroupEngine> group_;
     std::shared_ptr<SeederEngine> seeder_;
 

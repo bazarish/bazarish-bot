@@ -3,6 +3,7 @@
 
 #include <bazarish/Bytes.hpp>
 #include <bazarish/Clock.hpp>
+#include <bazarish/Crypto.hpp>
 #include <bazarish/JsonRead.hpp>
 #include <bazarish/PrivateFile.hpp>
 
@@ -21,6 +22,11 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr std::size_t kTokenBytes = 32;
+
+std::string tokenDigest(const std::string& secret)
+{
+    return toHex(sha256(Bytes(secret.begin(), secret.end())));
+}
 
 std::string transportName(const Settings::Transport transport)
 {
@@ -114,9 +120,9 @@ void Settings::load()
         ApiToken token;
         token.account = entry.value("account", std::string());
         token.name = entry.value("name", std::string());
-        token.secret = entry.value("secret", std::string());
+        token.digest = entry.value("digest", std::string());
         token.createdAt = entry.value("createdAt", std::int64_t{0});
-        if (!token.account.empty() && !token.name.empty() && !token.secret.empty()) {
+        if (!token.account.empty() && !token.name.empty() && !token.digest.empty()) {
             tokens_.push_back(std::move(token));
         }
     }
@@ -138,7 +144,7 @@ void Settings::save() const
     nlohmann::json tokens = nlohmann::json::array();
     for (const ApiToken& token : tokens_) {
         tokens.push_back({{"account", token.account}, {"name", token.name},
-            {"secret", token.secret}, {"createdAt", token.createdAt}});
+            {"digest", token.digest}, {"createdAt", token.createdAt}});
     }
     nlohmann::json accounts = nlohmann::json::object();
     for (const auto& [account, entry] : accounts_) {
@@ -216,13 +222,14 @@ std::vector<ApiToken> Settings::tokens(const std::string& account) const
     return held;
 }
 
-ApiToken Settings::issueToken(const std::string& account, const std::string& name)
+IssuedToken Settings::issueToken(const std::string& account, const std::string& name)
 {
-    const Bytes secret = randomBytes(kTokenBytes);
-    ApiToken token;
+    IssuedToken issued;
+    issued.secret = toHex(randomBytes(kTokenBytes));
+    ApiToken& token = issued.token;
     token.account = account;
     token.name = name;
-    token.secret = toHex(secret);
+    token.digest = tokenDigest(issued.secret);
     token.createdAt = nowSeconds();
 
     const std::lock_guard<std::mutex> lock(mutex_);
@@ -235,7 +242,7 @@ ApiToken Settings::issueToken(const std::string& account, const std::string& nam
     }
     tokens_.push_back(token);
     save();
-    return token;
+    return issued;
 }
 
 bool Settings::revokeToken(const std::string& account, const std::string& name)
@@ -258,10 +265,11 @@ std::optional<ApiToken> Settings::tokenFor(const std::string& secret) const
     if (secret.empty()) {
         return std::nullopt;
     }
+    const std::string digest = tokenDigest(secret);
     const std::lock_guard<std::mutex> lock(mutex_);
     for (const ApiToken& token : tokens_) {
-        if (token.secret.size() == secret.size()
-            && CRYPTO_memcmp(token.secret.data(), secret.data(), secret.size()) == 0) {
+        if (token.digest.size() == digest.size()
+            && CRYPTO_memcmp(token.digest.data(), digest.data(), digest.size()) == 0) {
             return token;
         }
     }

@@ -1,7 +1,10 @@
 // Bazarish project (c) 2026
 #pragma once
 
+#include <FileTransfer.hpp>
+
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -20,5 +23,8 @@ struct FileCheck {
 
 FileCheck checkSource(const std::string& path, const std::vector<std::filesystem::path>& ownDirs);
 FileCheck checkTarget(const std::string& path, const std::vector<std::filesystem::path>& ownDirs);
+
+std::shared_ptr<const client::FileSource> noFollowFiles();
+std::unique_ptr<client::FileOutput> openNewTarget(const std::filesystem::path& path);
 
 }  // namespace bazarish::bot

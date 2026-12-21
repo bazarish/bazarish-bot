@@ -1206,7 +1206,7 @@ FileCheck Account::download(
     }
     transfers_->expect(peer, messageId, path);
     if (const std::optional<Bytes> carried = session.fileBytes(messageId); carried.has_value()) {
-        const std::unique_ptr<client::FileOutput> out = client::openLocalOutput(pathFromUtf8(path));
+        const std::unique_ptr<client::FileOutput> out = openNewTarget(pathFromUtf8(path));
         out->write(*carried);
         out->finish();
         const client::TransferEvent done{messageId, peer, client::TransferState::eDone,

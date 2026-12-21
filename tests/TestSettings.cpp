@@ -6,11 +6,23 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <set>
 #include <string>
 
 namespace fs = std::filesystem;
 using bazarish::bot::Settings;
+
+namespace {
+
+std::string readText(const fs::path& file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+}  // namespace
 
 int main()
 try {
@@ -20,6 +32,7 @@ try {
 
     const std::string first = "0123456789abcdef";
     const std::string second = "fedcba9876543210";
+    std::string secret;
 
     {
         Settings settings(file);
@@ -47,10 +60,14 @@ try {
         settings.setAcceptsContacts(first, false);
         settings.rememberAccount(first, "fp-first", Settings::AccountKind::eBot);
         CHECK_THROWS(settings.setAcceptsContacts("unknown", true));
-        const auto token = settings.issueToken(first, "nightly-report");
-        CHECK(token.secret.size() == 64);
-        CHECK(token.createdAt > 0);
-        CHECK(token.account == first);
+        const auto issued = settings.issueToken(first, "nightly-report");
+        CHECK(issued.secret.size() == 64);
+        CHECK(issued.token.createdAt > 0);
+        CHECK(issued.token.account == first);
+        secret = issued.secret;
+        const std::string stored = readText(file);
+        CHECK(stored.find(secret) == std::string::npos);
+        CHECK(stored.find(issued.token.digest) != std::string::npos);
         CHECK(!settings.listed(first));
         CHECK(settings.hiddenAliases(first).empty());
         settings.setListed(first, true);
@@ -89,7 +106,8 @@ try {
         CHECK(settings.tokens(first).size() == 1);
         CHECK(settings.tokens(second).empty());
 
-        const std::string secret = settings.tokens(first).front().secret;
+        CHECK(settings.tokens(first).front().digest != secret);
+        CHECK(!settings.tokenFor(settings.tokens(first).front().digest));
         CHECK(settings.tokenFor(secret)->name == "nightly-report");
         CHECK(settings.tokenFor(secret)->account == first);
         CHECK(!settings.tokenFor(""));

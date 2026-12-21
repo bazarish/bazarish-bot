@@ -22,8 +22,13 @@ inline constexpr const char* kDefaultSamHost = "127.0.0.1";
 struct ApiToken {
     std::string account;
     std::string name;
-    std::string secret;
+    std::string digest;
     std::int64_t createdAt = 0;
+};
+
+struct IssuedToken {
+    ApiToken token;
+    std::string secret;
 };
 
 class Settings {
@@ -41,7 +46,7 @@ public:
     void setPrivacy(i2p::Privacy privacy);
 
     std::vector<ApiToken> tokens(const std::string& account) const;
-    ApiToken issueToken(const std::string& account, const std::string& name);
+    IssuedToken issueToken(const std::string& account, const std::string& name);
     bool revokeToken(const std::string& account, const std::string& name);
     std::optional<ApiToken> tokenFor(const std::string& secret) const;
 
