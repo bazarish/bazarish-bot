@@ -11,6 +11,6 @@ inline constexpr char kManageNodeKeyFile[] = "manage-node.pem";
 inline constexpr char kLocalTokenFile[] = "manage.token";
 inline constexpr char kLocalHeader[] = "x-bazarish-local";
 
-inline constexpr std::array<std::string_view, 2> kHostOwnFiles{kManageKeysFile, kLocalTokenFile};
+inline constexpr std::array<std::string_view, 3> kHostOwnFiles{kManageKeysFile, kManageNodeKeyFile, kLocalTokenFile};
 
 }  // namespace bazarish::bot

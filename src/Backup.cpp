@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace bazarish::bot {
@@ -25,6 +26,7 @@ constexpr const char* kStatePrefix = "state/";
 constexpr const char* kConfigPrefix = "config/";
 constexpr int kFormat = 1;
 constexpr const char* kRouterDirectory = "i2p";
+constexpr fs::perms kRestoredPermissions = fs::perms::owner_read | fs::perms::owner_write;
 
 fs::path insideState(const std::string& name)
 {
@@ -131,13 +133,9 @@ void restoreBackup(const Bytes& archive, const fs::path& stateDir)
         }
         const fs::path target = stateDir / insideState(entry.name);
         fs::create_directories(target.parent_path());
-        std::ofstream out(target, std::ios::binary | std::ios::trunc);
-        fs::permissions(target, static_cast<fs::perms>(entry.mode) & fs::perms::mask);
-        out.write(reinterpret_cast<const char*>(entry.data.data()),
-            static_cast<std::streamsize>(entry.data.size()));
-        if (!out) {
-            throw std::runtime_error("backup: cannot write " + target.string());
-        }
+        writeFileAtomic(target,
+            std::string_view(reinterpret_cast<const char*>(entry.data.data()), entry.data.size()),
+            kRestoredPermissions);
     }
 }
 

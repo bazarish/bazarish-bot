@@ -54,6 +54,7 @@ try {
     write(from / "server" / "node" / "node.json", "node settings", open);
     write(from / kRestoreUpload, "an upload in progress", secret);
     write(from / bazarish::bot::kManageKeysFile, "the old host's address", secret);
+    write(from / bazarish::bot::kManageNodeKeyFile, "the old host's node key", secret);
     write(config, "{\"operator\": \"me\"}", secret);
 
     const Bytes archive = exportBackup(from, config, "0.0.1", 1780000000);
@@ -62,6 +63,7 @@ try {
     for (const ZipEntry& entry : unzipStored(archive)) {
         CHECK(entry.name.find(kRestoreUpload) == std::string::npos);
         CHECK(entry.name.find(bazarish::bot::kManageKeysFile) == std::string::npos);
+        CHECK(entry.name.find(bazarish::bot::kManageNodeKeyFile) == std::string::npos);
         sawConfig = sawConfig || entry.name == "config/bot.json";
     }
     CHECK(sawConfig);
@@ -71,9 +73,11 @@ try {
     write(to / kRestoreUpload, "kept", secret);
     write(to / bazarish::bot::kManageKeysFile, "this host's address", secret);
     write(to / bazarish::bot::kLocalTokenFile, "this host's token", secret);
+    write(to / bazarish::bot::kManageNodeKeyFile, "this host's node key", secret);
     restoreBackup(archive, to);
     CHECK(read(to / bazarish::bot::kManageKeysFile) == "this host's address");
     CHECK(read(to / bazarish::bot::kLocalTokenFile) == "this host's token");
+    CHECK(read(to / bazarish::bot::kManageNodeKeyFile) == "this host's node key");
     CHECK(read(to / "settings.json") == "{\"accounts\": {}}");
     CHECK(read(to / "accounts" / "a.key") == std::string("\0key\xff", 5));
     CHECK(!fs::exists(to / "i2p"));
@@ -83,7 +87,11 @@ try {
     CHECK(read(to / kRestoreUpload) == "kept");
     CHECK((fs::status(to / "accounts" / "a.key").permissions() & fs::perms::mask) == secret);
     CHECK((fs::status(to / "server" / "node" / "node.json").permissions() & fs::perms::mask)
-        == open);
+        == secret);
+    restoreBackup(zipStored({{"bazarish-bot-backup.json", bytesOf("{\"format\": 1}")},
+                      {"state/shared.json", bytesOf("x"), static_cast<unsigned>(fs::perms::all)}}),
+        to);
+    CHECK((fs::status(to / "shared.json").permissions() & fs::perms::mask) == secret);
 
     Bytes tampered = archive;
     const std::string marker = "node settings";
