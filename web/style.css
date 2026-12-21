@@ -450,6 +450,12 @@ body.centred {
     font-size: 0.68rem;
 }
 
+.row-key > .icon-copy,
+.row-dest > .icon-copy {
+    margin-left: 0.4rem;
+    vertical-align: middle;
+}
+
 .row-intro {
     display: block;
     margin-top: 0.35rem;
