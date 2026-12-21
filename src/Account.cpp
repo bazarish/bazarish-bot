@@ -392,6 +392,7 @@ void Account::close()
         // A held wait has no end of its own: only its link going down ends it.
         if (session_ != nullptr) {
             session_->releaseI2pLinks();
+            session_->stopRegistryWork();
         }
     }
     if (starter_.joinable()) {
