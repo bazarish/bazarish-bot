@@ -91,6 +91,7 @@ constexpr std::string_view kAliasOffer = "offer";
 constexpr std::string_view kAliasAccept = "accept";
 constexpr std::string_view kTokensGive = "tokens.give";
 constexpr std::string_view kTokensTake = "tokens.take";
+constexpr std::string_view kCellMake = "cell.make";
 constexpr std::string_view kGiftCode = "gift.code";
 constexpr std::string_view kGiftReturn = "gift.return";
 
@@ -153,7 +154,7 @@ void requireField(const std::string& value, const std::string_view field, const 
 void checkAliasAction(const Account::AliasAction& request)
 {
     const std::string& action = request.action;
-    if (action == kAliasRefresh || action == kDepositOpen) {
+    if (action == kAliasRefresh || action == kDepositOpen || action == kCellMake) {
         return;
     }
     if (action == kAliasPoint || action == kAliasRenew || action == kDepositQuote || action == kDepositCheck
@@ -1641,7 +1642,11 @@ Account::AliasOutcome Account::performAliasAction(client::Session::AliasWork& wo
         outcome.code = work.aliasGiveTokens(request.usd);
         outcome.usd = request.usd;
     } else if (action == kTokensTake) {
-        outcome.usd = work.aliasTakeTokens(request.code);
+        const client::Session::AliasTaken taken = work.aliasTakeTokens(request.code);
+        outcome.usd = taken.usd;
+        outcome.storageUsd = taken.cellFeeUsd;
+    } else if (action == kCellMake) {
+        outcome.storageUsd = work.aliasMakeCell();
     } else if (action == kGiftCode) {
         outcome.code = work.aliasGiftCode(request.subject);
     } else if (action == kGiftReturn) {

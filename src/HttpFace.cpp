@@ -516,7 +516,7 @@ nlohmann::json aliasWalletJson(const Account::AliasWallet& wallet)
     for (const Account::AliasGift& gift : wallet.gifts) {
         gifts.push_back({{"id", gift.id}, {"usd", gift.usd}, {"at", gift.at}, {"until", gift.until}});
     }
-    return {{"ready", wallet.ready}, {"balanceUsd", wallet.balanceUsd}, {"deposits", deposits},
+    return {{"ready", wallet.ready}, {"storageFeeUsd", registry::kCellFeeUsd}, {"balanceUsd", wallet.balanceUsd}, {"deposits", deposits},
         {"gifts", gifts}, {"maxDeposits", registry::kMaxDeposits}};
 }
 
@@ -544,6 +544,9 @@ nlohmann::json aliasesJson(const Account::Aliases& aliases)
         }
         if (!aliases.done->code.empty()) {
             done["code"] = aliases.done->code;
+        }
+        if (aliases.done->storageUsd != 0) {
+            done["storageUsd"] = aliases.done->storageUsd;
         }
         if (aliases.done->usd != 0) {
             done["usd"] = aliases.done->usd;

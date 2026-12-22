@@ -1,6 +1,11 @@
 // Bazarish project (c) 2026
 window.bazarishMessages = {
     "ar": {
+        "The wallet storage syncs the wallet between devices. Without it the wallet is kept only here.": "يزامن المخزن المحفظة بين الأجهزة. وبدونه تُحفظ المحفظة هنا فقط.",
+        "Create the wallet storage for %1 USD": "إنشاء مخزن المحفظة مقابل %1 USD",
+        "A transfer above %1 USD pays %1 USD once for the wallet storage, which syncs the wallet between devices": "من تحويل يزيد على %1 USD يُنفق %1 USD مرة واحدة لإنشاء المخزن الذي يزامن المحفظة بين الأجهزة",
+        "%1 USD paid for the wallet storage": "أُنفق %1 USD على إنشاء مخزن المحفظة",
+        "Wallet storage created": "أُنشئ مخزن المحفظة",
         "New users": "المستخدمون الجدد",
         "Limits": "الحدود",
         "Remove %1?": "إزالة %1؟",
@@ -325,7 +330,6 @@ window.bazarishMessages = {
         "1 XMR = %1 USD, fixed for %2": "1 XMR = %1 USD، مثبت لمدة %2",
         "Alias to receive": "الاسم المستعار المراد استلامه",
         "Alias, with a word after a dash if wanted": "الاسم المستعار، مع كلمة بعد شرطة إن أردت",
-        "An alias is received into the wallet, it opens with the first deposit": "يُستلم الاسم المستعار في المحفظة، وهي تُفتح مع أول إيداع",
         "An alias may contain only Latin letters and digits": "يمكن أن يحتوي الاسم المستعار على أحرف لاتينية وأرقام فقط",
         "An alias must be %1 to %2 characters long": "يجب أن يتكون الاسم المستعار من ⁦%1⁩ إلى ⁦%2⁩ حرفًا",
         "Ask the receiver for a receiving code and make an offer code from it": "اطلب من المستلم رمز استلام وأنشئ منه رمز عرض",
@@ -388,6 +392,11 @@ window.bazarishMessages = {
         "until %1": "حتى %1"
     },
     "es": {
+        "The wallet storage syncs the wallet between devices. Without it the wallet is kept only here.": "El almacén sincroniza el monedero entre dispositivos. Sin él, el monedero se guarda solo aquí.",
+        "Create the wallet storage for %1 USD": "Crear el almacén del monedero por %1 USD",
+        "A transfer above %1 USD pays %1 USD once for the wallet storage, which syncs the wallet between devices": "De una transferencia superior a %1 USD se gastan una sola vez %1 USD en crear el almacén que sincroniza el monedero entre dispositivos",
+        "%1 USD paid for the wallet storage": "%1 USD gastados en crear el almacén del monedero",
+        "Wallet storage created": "Almacén del monedero creado",
         "New users": "Usuarios nuevos",
         "Limits": "Límites",
         "Remove %1?": "¿Quitar a %1?",
@@ -712,7 +721,6 @@ window.bazarishMessages = {
         "1 XMR = %1 USD, fixed for %2": "1 XMR = %1 USD, fijado durante %2",
         "Alias to receive": "Alias que se va a recibir",
         "Alias, with a word after a dash if wanted": "Alias, con una palabra tras un guion si se desea",
-        "An alias is received into the wallet, it opens with the first deposit": "El alias se recibe en el monedero, que se abre con el primer depósito",
         "An alias may contain only Latin letters and digits": "Un alias solo puede contener letras latinas y dígitos",
         "An alias must be %1 to %2 characters long": "Un alias debe tener de %1 a %2 caracteres",
         "Ask the receiver for a receiving code and make an offer code from it": "Pida al receptor un código de recepción y cree con él un código de oferta",
@@ -775,6 +783,11 @@ window.bazarishMessages = {
         "until %1": "hasta %1"
     },
     "ru": {
+        "The wallet storage syncs the wallet between devices. Without it the wallet is kept only here.": "Хранилище синхронизирует кошелёк между устройствами. Без него кошелёк хранится только здесь.",
+        "Create the wallet storage for %1 USD": "Создать хранилище кошелька за %1 USD",
+        "A transfer above %1 USD pays %1 USD once for the wallet storage, which syncs the wallet between devices": "Из перевода больше %1 USD один раз расходуется %1 USD на создание хранилища, которое синхронизирует кошелёк между устройствами",
+        "%1 USD paid for the wallet storage": "%1 USD израсходовано на создание хранилища кошелька",
+        "Wallet storage created": "Хранилище кошелька создано",
         "New users": "Новые пользователи",
         "Limits": "Лимиты",
         "Remove %1?": "Убрать %1?",
@@ -1099,7 +1112,6 @@ window.bazarishMessages = {
         "1 XMR = %1 USD, fixed for %2": "1 XMR = %1 USD, курс зафиксирован на %2",
         "Alias to receive": "Алиас, который нужно получить",
         "Alias, with a word after a dash if wanted": "Алиас, при желании со словом через дефис",
-        "An alias is received into the wallet, it opens with the first deposit": "Алиас принимается в кошелёк, он открывается с первым депозитом",
         "An alias may contain only Latin letters and digits": "Алиас может содержать только латинские буквы и цифры",
         "An alias must be %1 to %2 characters long": "Алиас должен быть длиной от %1 до %2 символов",
         "Ask the receiver for a receiving code and make an offer code from it": "Попросите у получателя код получения и создайте по нему код передачи",
@@ -1162,6 +1174,11 @@ window.bazarishMessages = {
         "until %1": "до %1"
     },
     "zh": {
+        "The wallet storage syncs the wallet between devices. Without it the wallet is kept only here.": "存储用于在设备之间同步钱包。没有存储时，钱包仅保存在此处。",
+        "Create the wallet storage for %1 USD": "以 %1 USD 创建钱包存储",
+        "A transfer above %1 USD pays %1 USD once for the wallet storage, which syncs the wallet between devices": "转账超过 %1 USD 时，将一次性支出 %1 USD 用于创建在设备之间同步钱包的存储",
+        "%1 USD paid for the wallet storage": "%1 USD 已用于创建钱包存储",
+        "Wallet storage created": "钱包存储已创建",
         "New users": "新用户",
         "Limits": "限额",
         "Remove %1?": "移除 %1？",
@@ -1486,7 +1503,6 @@ window.bazarishMessages = {
         "1 XMR = %1 USD, fixed for %2": "1 XMR = %1 USD，锁定 %2",
         "Alias to receive": "要接收的别名",
         "Alias, with a word after a dash if wanted": "别名，可在连字符后加一个词",
-        "An alias is received into the wallet, it opens with the first deposit": "别名会收入钱包，钱包随首次充值开通",
         "An alias may contain only Latin letters and digits": "别名只能包含拉丁字母和数字",
         "An alias must be %1 to %2 characters long": "别名长度必须为 %1 到 %2 个字符",
         "Ask the receiver for a receiving code and make an offer code from it": "向接收者索取接收码，并用它生成转让码",

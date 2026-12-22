@@ -183,6 +183,7 @@ public:
         std::string error;
         std::string code;
         std::uint64_t usd = 0;
+        std::uint64_t storageUsd = 0;
     };
     struct Aliases {
         std::vector<Alias> held;

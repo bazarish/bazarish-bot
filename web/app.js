@@ -1004,7 +1004,9 @@ function aliasDoneText(done) {
         "buy": t("Bought"),
         "renew": t("Renewed"),
         "accept": t("Taken"),
-        "tokens.take": t("%1 USD received", usd),
+        "tokens.take": t("%1 USD received", usd)
+            + (done.storageUsd ? ". " + t("%1 USD paid for the wallet storage", done.storageUsd) : ""),
+        "cell.make": t("Wallet storage created"),
         "gift.return": usd === 0 ? t("The code was already used") : t("%1 USD returned", usd),
     };
     return said[done.action] || "";
@@ -1024,7 +1026,13 @@ async function viewAliases() {
     const summary = node("article", "panel-box");
     const balance = node("p", "view-title");
     const shortNote = node("p", "hint");
-    summary.append(node("p", "block-title", t("Wallet")), balance, shortNote);
+    const storage = node("div");
+    const storageButton = node("button", "btn");
+    const storageFooter = node("p", "form-footer");
+    storageFooter.append(storageButton);
+    storage.append(node("p", "hint",
+        t("The wallet storage syncs the wallet between devices. Without it the wallet is kept only here.")), storageFooter);
+    summary.append(node("p", "block-title", t("Wallet")), balance, shortNote, storage);
 
     const mine = node("article", "panel-box");
     mine.append(node("p", "block-title", t("My aliases")));
@@ -1062,10 +1070,8 @@ async function viewAliases() {
     const takeAlias = node("button", "btn", t("Take the alias"));
     const takeFooter = node("p", "form-footer");
     takeFooter.append(takeAlias);
-    const receiveClosed = node("p", "hint", t("An alias is received into the wallet, it opens with the first deposit"));
     receive.append(
         node("p", "hint", t("Give the receiving code to the holder, take the alias with the offer code they return")),
-        receiveClosed,
         node("label", "field-label", t("Alias to receive")), receiveName, receiveProblem, receiveMakeFooter,
         receiveCode, node("label", "field-label", t("Offer code")), offerInput, takeFooter);
 
@@ -1100,10 +1106,11 @@ async function viewAliases() {
     const takeButton = node("button", "btn", t("Receive"));
     const takeTokensFooter = node("p", "form-footer");
     takeTokensFooter.append(takeButton);
+    const takeStorage = node("p", "hint");
     const gifts = node("div", "rows");
     const takeBlock = node("div", "block");
     takeBlock.append(node("p", "block-title", t("Receive into the wallet")),
-        node("label", "field-label", t("Transfer code")), takeCode, takeTokensFooter);
+        node("label", "field-label", t("Transfer code")), takeCode, takeStorage, takeTokensFooter);
     const giftsBlock = node("div", "block");
     giftsBlock.append(node("p", "block-title", t("Recent transfers")), gifts);
     transfers.append(
@@ -1363,7 +1370,13 @@ async function viewAliases() {
         balance.textContent = held.balanceUsd === undefined ? "..." : t("%1 USD", held.balanceUsd);
         shortNote.textContent = state.renewalShort ? t("The wallet does not cover the next renewal") : "";
         buyWallet.textContent = held.balanceUsd === undefined ? "" : t("Wallet: %1 USD", held.balanceUsd);
-        receiveClosed.hidden = held.ready;
+        storage.hidden = held.ready || !held.balanceUsd;
+        storageButton.textContent = t("Create the wallet storage for %1 USD", held.storageFeeUsd);
+        storageButton.disabled = busy() || held.balanceUsd < held.storageFeeUsd;
+        takeStorage.hidden = held.ready || held.storageFeeUsd === undefined;
+        takeStorage.textContent = takeStorage.hidden ? ""
+            : t("A transfer above %1 USD pays %1 USD once for the wallet storage, which syncs the wallet between devices",
+                held.storageFeeUsd);
         for (const button of [receiveMake, takeAlias, sendButton, takeButton]) {
             button.disabled = busy();
         }
@@ -1442,6 +1455,7 @@ async function viewAliases() {
             });
         }
     };
+    storageButton.onclick = () => act({action: "cell.make"});
     takeButton.onclick = () => {
         if (takeCode.value.trim() !== "") {
             act({action: "tokens.take", code: takeCode.value.trim()}, () => {
