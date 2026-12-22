@@ -26,6 +26,7 @@ const Entry kEntries[] = {
     {Copy::eAwaitingApproval, {"Your request is waiting for an admin.", "Заявка ждёт решения админа.", "Tu solicitud espera a un administrador.", "你的申请正在等待管理员处理。", "طلبك بانتظار أحد المشرفين."}},
     {Copy::eDeclined, {"Your request was declined.", "Заявка отклонена.", "Tu solicitud fue rechazada.", "你的申请被拒绝了。", "رُفض طلبك."}},
     {Copy::eExcluded, {"You were excluded from the group.", "Вас исключили из группы.", "Te excluyeron del grupo.", "你已被移出群组。", "تم استبعادك من المجموعة."}},
+    {Copy::eNotMember, {"You are not in the group. Any message here asks to join.", "Вы не в группе. Любое сообщение здесь - просьба о вступлении.", "No estás en el grupo. Cualquier mensaje aquí es una solicitud de ingreso.", "你不在群组中。在此发送任何消息即为申请加入。", "لست في المجموعة. أي رسالة هنا هي طلب انضمام."}},
     {Copy::eBlocked, {"You were blocked in the group.", "Вас заблокировали в группе.", "Te bloquearon en el grupo.", "你已被群组屏蔽。", "حُظرت في المجموعة."}},
     {Copy::eWantsToJoin, {"%1 wants to join.\n%2", "%1 хочет вступить.\n%2", "%1 quiere unirse.\n%2", "%1 想要加入。\n%2", "⁦%1⁩ يريد الانضمام.\n⁦%2⁩"}},
     {Copy::eAllowedBy, {"%1: allowed by %2.", "%1: одобрено админом %2.", "%1: aceptado por %2.", "%1：已由 %2 批准。", "⁦%1⁩: وافق عليه ⁦%2⁩."}},

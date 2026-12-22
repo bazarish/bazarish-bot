@@ -15,6 +15,7 @@ enum class Copy {
     eAwaitingApproval,
     eDeclined,
     eExcluded,
+    eNotMember,
     eWantsToJoin,
     eAllowedBy,
     eDeclinedBy,

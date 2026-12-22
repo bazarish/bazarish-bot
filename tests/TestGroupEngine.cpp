@@ -854,6 +854,9 @@ try {
         CHECK(stateOf(cid) == MemberState::eLeft);
         CHECK(fake.forgotten.empty());
         CHECK(fake.take("tell", cid).back().text == "You were excluded from the group.");
+        engine.onIncoming(commandFrom(cid, "settings", ""));
+        CHECK(fake.take("tell", cid).back().text == "You are not in the group. Any message here asks to join.");
+        CHECK(stateOf(cid) == MemberState::eLeft);
         engine.onIncoming(textFrom(cid, "back in", "p5b"));
         CHECK(stateOf(cid) == MemberState::eMember);
 
@@ -869,6 +872,8 @@ try {
         engine.setConfig(config);
         const std::string fay = member();
         join(engine, fake, fay, "Fay");
+        CHECK(fake.take("tell", fay).back().text == "Your request is waiting for an admin.");
+        engine.onIncoming(commandFrom(fay, "settings", ""));
         CHECK(fake.take("tell", fay).back().text == "Your request is waiting for an admin.");
         CHECK(!engine.blockFor(fay).write);
         const std::vector<Sent> card = fake.take("tell", bob);

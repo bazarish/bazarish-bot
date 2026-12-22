@@ -47,6 +47,11 @@ bool isPost(const std::string& type)
     return type == kTypeText || type == kTypeImage || type == kTypeAudio || isFileLike(type);
 }
 
+bool asksSettings(const client::IncomingMessage& message)
+{
+    return message.contentType == "bot.command" && message.commandName == kSettingsCommand;
+}
+
 std::pair<std::string, std::string> splitCommand(const std::string& line)
 {
     const std::size_t space = line.find(' ');
@@ -479,6 +484,9 @@ void GroupEngine::handleLocked(
         return;
     case MemberState::eLeft:
         if (!isPost(message.contentType)) {
+            if (asksSettings(message)) {
+                tellLocked(peer, Copy::eNotMember, {}, actions);
+            }
             return;
         }
         if (member.name.empty()) {
@@ -493,7 +501,7 @@ void GroupEngine::handleLocked(
         }
         return;
     case MemberState::eNaming: {
-        if (!isPost(message.contentType)) {
+        if (!isPost(message.contentType) && !asksSettings(message)) {
             return;
         }
         if (message.contentType != kTypeText) {
@@ -510,7 +518,7 @@ void GroupEngine::handleLocked(
         return;
     }
     case MemberState::ePending:
-        if (isPost(message.contentType)) {
+        if (isPost(message.contentType) || asksSettings(message)) {
             tellLocked(peer, Copy::eAwaitingApproval, {}, actions);
         }
         return;
