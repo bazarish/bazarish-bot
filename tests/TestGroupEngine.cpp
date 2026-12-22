@@ -972,10 +972,11 @@ try {
         CHECK(!ivyRequest());
         fake.forget();
         engine.onIncoming(textFrom(ivy, "again", "p-ivy-again"));
-        CHECK(ivyRequest() && ivyRequest()->intro.empty());
-        const std::vector<Sent> bareCard = fake.take("tell", bob);
-        CHECK(bareCard.size() == 1);
-        CHECK(bareCard[0].text.find(kIvyIntro) == std::string::npos);
+        CHECK(ivyRequest() && ivyRequest()->intro == "again");
+        const std::vector<Sent> againCard = fake.take("tell", bob);
+        CHECK(againCard.size() == 1);
+        CHECK(againCard[0].text.find(kIvyIntro) == std::string::npos);
+        CHECK(againCard[0].text.find("\n\nagain") != std::string::npos);
         engine.decide(ivyRequest()->number, false);
 
         GroupConfig open = engine.config();

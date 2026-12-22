@@ -486,6 +486,9 @@ void GroupEngine::handleLocked(
             saveLocked(member);
             tellLocked(peer, Copy::eAskName, {}, actions);
         } else {
+            if (message.contentType == kTypeText) {
+                store_.setIntro(peer, message.text);
+            }
             joinLocked(member, actions);
         }
         return;

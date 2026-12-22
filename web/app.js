@@ -1676,7 +1676,7 @@ async function viewApi() {
         };
         accessFooter.append(remove);
     } else {
-        access.append(node("p", "hint", t("The API can also answer on an I2P address of this account, through the router of this host")));
+        access.append(node("p", "hint", t("For non-local use, the API can answer on an I2P address")));
         const add = node("button", "btn", t("Add an I2P address"));
         add.onclick = async () => {
             try {
