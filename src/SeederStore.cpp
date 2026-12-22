@@ -74,13 +74,6 @@ SeederStore::SeederStore(const std::filesystem::path& file)
 {
     database_.run("CREATE TABLE IF NOT EXISTS seeder_config (row INTEGER PRIMARY KEY,"
                   " autoAccept INTEGER NOT NULL, defaultQuota INTEGER NOT NULL, defaultFileLimit INTEGER NOT NULL)");
-    // Remove after 2026-12-24, once the deployed bots seed each file from the sender's destination.
-    if (Statement(database_, "SELECT 1 FROM pragma_table_info('seeder_users') WHERE name = 'keys'").step()) {
-        database_.run("ALTER TABLE seeder_users DROP COLUMN keys");
-        for (const char* const table : {"seeder_resume", "seeder_holds", "seeder_files"}) {
-            database_.run(std::string("DROP TABLE IF EXISTS ") + table);
-        }
-    }
     database_.run("CREATE TABLE IF NOT EXISTS seeder_users (fingerprint TEXT PRIMARY KEY,"
                   " service TEXT NOT NULL, quota INTEGER NOT NULL, fileLimit INTEGER NOT NULL,"
                   " timerSeconds INTEGER NOT NULL, since INTEGER NOT NULL)");

@@ -153,15 +153,6 @@ GroupStore::GroupStore(const std::filesystem::path& file)
     database_.run("CREATE TABLE IF NOT EXISTS hosted_config (row INTEGER PRIMARY KEY, kind TEXT NOT NULL,"
                   " joinMode TEXT NOT NULL, historySize INTEGER NOT NULL,"
                   " contactRequests INTEGER NOT NULL, language TEXT NOT NULL, timer INTEGER NOT NULL)");
-    // Remove after 2026-12-22, once the deployed bots have moved the group timer into hosted_config.
-    if (!Statement(database_, "SELECT 1 FROM pragma_table_info('hosted_config') WHERE name = 'timer'").step()) {
-        database_.run("ALTER TABLE hosted_config ADD COLUMN timer INTEGER NOT NULL DEFAULT 0");
-    }
-    if (Statement(database_, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hosted_timer'").step()) {
-        database_.run("UPDATE hosted_config SET timer = (SELECT seconds FROM hosted_timer t WHERE t.row = hosted_config.row)"
-                      " WHERE EXISTS (SELECT 1 FROM hosted_timer t WHERE t.row = hosted_config.row)");
-        database_.run("DROP TABLE hosted_timer");
-    }
     database_.run("CREATE TABLE IF NOT EXISTS hosted_members (fingerprint TEXT PRIMARY KEY,"
                   " name TEXT NOT NULL, nameKey TEXT NOT NULL, state TEXT NOT NULL,"
                   " admin INTEGER NOT NULL, contactable INTEGER NOT NULL, cursor INTEGER NOT NULL,"
@@ -177,11 +168,6 @@ GroupStore::GroupStore(const std::filesystem::path& file)
                   " partOf TEXT NOT NULL)");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_post_offers (id TEXT PRIMARY KEY,"
                   " infohash TEXT NOT NULL, offer TEXT NOT NULL)");
-    // Remove after 2026-12-24, once the deployed bots have dropped the group's own DHT node.
-    if (Statement(database_, "SELECT 1 FROM pragma_table_info('hosted_post_offers') WHERE name = 'seeders'").step()) {
-        database_.run("ALTER TABLE hosted_post_offers DROP COLUMN seeders");
-    }
-    database_.run("DROP TABLE IF EXISTS hosted_dht");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_log (seq INTEGER PRIMARY KEY AUTOINCREMENT,"
                   " kind TEXT NOT NULL, postId TEXT NOT NULL)");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_roster (seq INTEGER PRIMARY KEY,"
