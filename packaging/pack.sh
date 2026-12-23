@@ -21,16 +21,17 @@ packVersion
 readonly kStage=$kBuild/package
 rm -rf "$kStage"
 
-readonly kProgram=/usr/lib/$kPackage/bazarish-bot
+readonly kProgram=/usr/libexec/$kPackage/bazarish-bot
 stripInto "$kBuild/bazarish-bot" "$kStage/payload$kProgram"
-mkdir -p "$kStage/payload/usr/lib/$kPackage/web" "$kStage/payload/usr/bin"
-cp -r web/. "$kStage/payload/usr/lib/$kPackage/web/"
-ln -s "../lib/$kPackage/bazarish-bot" "$kStage/payload/usr/bin/bazarish-bot"
+mkdir -p "$kStage/payload/usr/libexec/$kPackage/web" "$kStage/payload/usr/bin"
+cp -r web/. "$kStage/payload/usr/libexec/$kPackage/web/"
+ln -s "../libexec/$kPackage/bazarish-bot" "$kStage/payload/usr/bin/bazarish-bot"
 install -D -m 0644 config.example.json "$kStage/payload/usr/share/$kPackage/bot.json"
 install -D -m 0644 README.md "$kStage/payload/usr/share/doc/$kPackage/README.md"
 install -D -m 0644 packaging/bazarish-bot.service "$kStage/systemd/bazarish-bot.service"
 mkdir -p "$kStage/openrc"
-openRcScript "$kStage/openrc/bazarish-bot" "Bazarish bot" "$kProgram" bot.json bazarish-bot ":"
+openRcScript "$kStage/openrc/bazarish-bot" "Bazarish bot" "$kProgram" bot.json bazarish-bot ":" \
+    /var/lib/bazarish/bot/manage.token
 hookSet "$kStage/hooks" "" packaging/hooks/postinstall.sh packaging/hooks/preremove.sh
 nfpmPack "$kPackage" "$kStage" "$kStage/hooks" "$kOut" "Bazarish accounts that run as a service" \
     "Bots and groups on one embedded I2P router, a REST API for automation and a web interface for the operator." ca-certificates

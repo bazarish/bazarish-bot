@@ -67,7 +67,7 @@ the running host: `--invite` asks it over `listen` and does not start a host of
 its own, so the service runs first with the same config:
 
 ```
-sudo -u bazarish /usr/lib/bazarish-bot/bazarish-bot --config /etc/bazarish/bot.json --invite
+sudo -u bazarish /usr/libexec/bazarish-bot/bazarish-bot --config /etc/bazarish/bot.json --invite
 ```
 
 Open the link in the desktop client, or scan its QR code there (New chat,

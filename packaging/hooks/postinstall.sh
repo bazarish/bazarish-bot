@@ -1,5 +1,5 @@
 readonly kConfig=/etc/bazarish/bot.json
-readonly kProgram=/usr/lib/bazarish-bot/bazarish-bot
+readonly kProgram=/usr/libexec/bazarish-bot/bazarish-bot
 
 case "$1" in
     abort-*) exit 0 ;;
@@ -23,7 +23,7 @@ if [ "$(initSystem)" = none ]; then
     exit 0
 fi
 enableService bazarish-bot
-if ! runuser -u bazarish -- "$kProgram" --config "$kConfig" --invite; then
+if ! "$kProgram" --config "$kConfig" --invite; then
     echo "bazarish-bot: no invitation yet; make one with" \
         "bazarish-bot --config $kConfig --invite" >&2
 fi
