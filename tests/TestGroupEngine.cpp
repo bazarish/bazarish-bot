@@ -859,6 +859,7 @@ try {
         CHECK(stateOf(cid) == MemberState::eLeft);
         engine.onIncoming(textFrom(cid, "back in", "p5b"));
         CHECK(stateOf(cid) == MemberState::eMember);
+        CHECK(engine.posts(1).front().id == "p5b" && engine.posts(1).front().text == "back in");
 
         engine.onIncoming(commandFrom(bob, "block", "p5"));
         CHECK(stateOf(cid) == MemberState::eBanned);
@@ -890,6 +891,16 @@ try {
         CHECK(settled[0].text == "Fay: allowed by Bob.");
         CHECK(fake.take("tell", fay).empty());
         CHECK(engine.requests().empty());
+        for (const char* const id : {"fay-anew", "fay-anew-again"}) {
+            client::IncomingMessage anew = incoming(fay, "contact.request");
+            anew.e2eId = id;
+            anew.text = "add me?";
+            engine.onIncoming(anew);
+        }
+        CHECK(stateOf(fay) == MemberState::eMember);
+        CHECK(engine.requests().empty());
+        CHECK(fake.take("tell", bob).empty() && fake.take("tell", fay).empty());
+        CHECK(engine.posts(1).front().text != "add me?");
 
         client::IncomingMessage ivyAsks = incoming(ivy, "contact.request");
         ivyAsks.text = kIvyIntro;
@@ -914,6 +925,7 @@ try {
         fake.refuse.clear();
         engine.onIncoming(textFrom(dan, "back again", "p7"));
         CHECK(state(dan) == MemberState::ePending);
+        CHECK(engine.posts(1).front().id == "p6");
 
         engine.exclude(eve);
         CHECK(state(eve) == MemberState::eLeft);

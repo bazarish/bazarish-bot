@@ -463,6 +463,11 @@ void GroupEngine::handleLocked(
         if (again) {
             return;
         }
+        if (found != members_.end() && found->second.state == MemberState::eMember) {
+            Member member = found->second;
+            admitLocked(member);
+            return;
+        }
         store_.setIntro(peer, message.text);
         if (found == members_.end() || found->second.name.empty()) {
             Member member = found == members_.end() ? Member{} : found->second;
@@ -498,6 +503,9 @@ void GroupEngine::handleLocked(
                 store_.setIntro(peer, message.text);
             }
             joinLocked(member, actions);
+            if (member.state == MemberState::eMember) {
+                postLocked(member, message, prefetched, actions);
+            }
         }
         return;
     case MemberState::eNaming: {
