@@ -186,6 +186,8 @@ GroupStore::GroupStore(const std::filesystem::path& file)
     database_.run("CREATE TABLE IF NOT EXISTS hosted_offline (fingerprint TEXT PRIMARY KEY,"
                   " since INTEGER NOT NULL)");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_pins (postId TEXT PRIMARY KEY)");
+    database_.run("CREATE TABLE IF NOT EXISTS hosted_history (fingerprint TEXT PRIMARY KEY,"
+                  " upTo INTEGER NOT NULL, total INTEGER NOT NULL)");
 
     Statement seed(database_, "INSERT OR IGNORE INTO hosted_config (row, kind, joinMode, historySize,"
                               " contactRequests, language, timer) VALUES (?, ?, ?, ?, ?, ?, ?)");
@@ -421,6 +423,43 @@ std::int64_t GroupStore::seqBeforeLastPosts(const std::int64_t count) const
         return 0;
     }
     return query.number(0) - 1;
+}
+
+std::map<std::string, HistoryRun> GroupStore::historyRuns() const
+{
+    Statement query(database_, "SELECT fingerprint, upTo, total FROM hosted_history");
+    std::map<std::string, HistoryRun> runs;
+    while (query.step()) {
+        runs[query.text(0)] = {query.number(1), query.number(2)};
+    }
+    return runs;
+}
+
+void GroupStore::setHistoryRun(const std::string& fingerprint, const HistoryRun& run)
+{
+    Statement upsert(database_, "INSERT OR REPLACE INTO hosted_history (fingerprint, upTo, total) VALUES (?, ?, ?)");
+    upsert.bind(1, fingerprint);
+    upsert.bind(2, run.upTo);
+    upsert.bind(3, run.total);
+    (void)upsert.step();
+}
+
+void GroupStore::endHistoryRun(const std::string& fingerprint)
+{
+    Statement remove(database_, "DELETE FROM hosted_history WHERE fingerprint = ?");
+    remove.bind(1, fingerprint);
+    (void)remove.step();
+}
+
+std::int64_t GroupStore::postsBetween(
+    const std::int64_t after, const std::int64_t upTo, const std::string& leavingOut) const
+{
+    Statement query(database_, "SELECT COUNT(*) FROM hosted_posts WHERE deleted = 0 AND seq > ? AND seq <= ?"
+                               " AND author <> ?");
+    query.bind(1, after);
+    query.bind(2, upTo);
+    query.bind(3, leavingOut);
+    return query.step() ? query.number(0) : 0;
 }
 
 std::int64_t GroupStore::appendRoster(const RosterChange& change)

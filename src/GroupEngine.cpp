@@ -61,6 +61,12 @@ std::pair<std::string, std::string> splitCommand(const std::string& line)
     return {line.substr(0, space), line.substr(space + 1)};
 }
 
+void forgetProgress(Member& member)
+{
+    member.cursor = 0;
+    member.historyFrom = 0;
+}
+
 }  // namespace
 
 GroupEngine::GroupEngine(const std::filesystem::path& file, GroupLink link, Clock clock)
@@ -69,6 +75,9 @@ GroupEngine::GroupEngine(const std::filesystem::path& file, GroupLink link, Cloc
     , clock_(std::move(clock))
     , config_(store_.config())
 {
+    for (const auto& [fingerprint, run] : store_.historyRuns()) {
+        histories_[fingerprint] = {run, 0};
+    }
     for (const Member& member : store_.members()) {
         members_[member.fingerprint] = member;
     }
@@ -185,6 +194,9 @@ void GroupEngine::saveLocked(const Member& member)
     }
     members_[member.fingerprint] = member;
     store_.putMember(member);
+    if (member.state != MemberState::eMember) {
+        endHistoryLocked(member.fingerprint);
+    }
     noteRosterLocked(before, member);
     markStaleLocked(true);
 }
@@ -308,6 +320,10 @@ client::GroupBlock GroupEngine::blockFor(const std::string& peer) const
     }
     block.at = clock_();
     block.timer = config_.timer;
+    const auto history = histories_.find(peer);
+    if (history != histories_.end() && history->second.done < history->second.run.total) {
+        block.history = client::GroupHistory{history->second.run.total, history->second.done};
+    }
     return block;
 }
 
@@ -465,6 +481,7 @@ void GroupEngine::handleLocked(
         }
         if (found != members_.end() && found->second.state == MemberState::eMember) {
             Member member = found->second;
+            forgetProgress(member);
             admitLocked(member);
             return;
         }
@@ -472,10 +489,12 @@ void GroupEngine::handleLocked(
         if (found == members_.end() || found->second.name.empty()) {
             Member member = found == members_.end() ? Member{} : found->second;
             member.fingerprint = peer;
+            forgetProgress(member);
             nameAndJoinLocked(member, prefetched.offeredName, actions);
             return;
         }
         Member member = found->second;
+        forgetProgress(member);
         joinLocked(member, actions);
         return;
     }
@@ -653,10 +672,34 @@ void GroupEngine::admitLocked(Member& member)
     if (member.joinedAt == 0) {
         member.joinedAt = clock_();
     }
-    member.cursor = store_.seqBeforeLastPosts(config_.historySize);
-    member.historyFrom = member.cursor;
+    // Whoever comes back to a chat they kept goes on from where they stopped.
+    const std::int64_t from = store_.seqBeforeLastPosts(config_.historySize);
+    if (member.cursor < from) {
+        member.cursor = from;
+        member.historyFrom = from;
+    }
     saveLocked(member);
+    beginHistoryLocked(member);
     queueListLocked(member.fingerprint);
+}
+
+void GroupEngine::beginHistoryLocked(const Member& member)
+{
+    endHistoryLocked(member.fingerprint);
+    const std::int64_t upTo = store_.lastSeq();
+    const std::int64_t total = store_.postsBetween(member.cursor, upTo, member.fingerprint);
+    if (total == 0) {
+        return;
+    }
+    histories_[member.fingerprint] = {{upTo, total}, 0};
+    store_.setHistoryRun(member.fingerprint, {upTo, total});
+}
+
+void GroupEngine::endHistoryLocked(const std::string& peer)
+{
+    if (histories_.erase(peer) > 0) {
+        store_.endHistoryRun(peer);
+    }
 }
 
 void GroupEngine::decideLocked(
@@ -1024,6 +1067,18 @@ std::optional<std::function<void()>> GroupEngine::nextRelayLocked(Member& member
         };
     };
 
+    const auto history = histories_.find(peer);
+    const bool loading = history != histories_.end();
+    const std::int64_t historyLeft
+        = loading ? store_.postsBetween(member.cursor, history->second.run.upTo, peer) : 0;
+    std::int64_t historyDone = loading ? history->second.run.total - historyLeft : 0;
+    const auto progress = [&]() -> std::optional<client::GroupHistory> {
+        if (!loading) {
+            return std::nullopt;
+        }
+        return client::GroupHistory{history->second.run.total, historyDone};
+    };
+
     const std::int64_t sentThrough = member.cursor;
     std::int64_t scanned = member.cursor;
     std::vector<client::RelayedPost> items;
@@ -1031,7 +1086,14 @@ std::optional<std::function<void()>> GroupEngine::nextRelayLocked(Member& member
     std::set<std::string> carried;
     std::set<std::string> counted;
     std::set<std::string> pinsSent;
-    const auto add = [&items, &seqs](client::RelayedPost item, const std::int64_t seq) {
+    const auto add = [&](client::RelayedPost item, const std::int64_t seq) {
+        const bool past = loading && item.kind == client::RelayKind::ePost && seq <= history->second.run.upTo;
+        if (past) {
+            ++historyDone;
+        }
+        if (past || (loading && historyDone < history->second.run.total)) {
+            item.history = progress();
+        }
         items.push_back(std::move(item));
         seqs.push_back(seq);
     };
@@ -1136,7 +1198,20 @@ std::optional<std::function<void()>> GroupEngine::nextRelayLocked(Member& member
     }
     if (items.empty()) {
         member.cursor = scanned;
-        return std::nullopt;
+        if (!loading) {
+            return std::nullopt;
+        }
+        const bool told = history->second.done == history->second.run.total;
+        endHistoryLocked(peer);
+        if (told) {
+            return std::nullopt;
+        }
+        // Its last posts were deleted on the way: nothing else is left to carry the end of it.
+        client::RelayedPost ending = about(client::RelayKind::eReactions, {});
+        ending.reactions = nlohmann::json::array();
+        return guarded([this, peer, items = std::vector{std::move(ending)}, watch = done(scanned)]() {
+            link_.relay(peer, items, watch);
+        });
     }
     std::size_t fit = link_.fitting(items);
     std::vector<client::RelayedPost>& sentList = listOut_[peer];
@@ -1157,6 +1232,11 @@ std::optional<std::function<void()>> GroupEngine::nextRelayLocked(Member& member
         fit = link_.fitting(items);
     }
     items.resize(fit);
+    if (loading) {
+        for (const client::RelayedPost& item : items) {
+            history->second.done = item.history ? item.history->done : history->second.run.total;
+        }
+    }
     sentList.erase(
         sentList.begin(), sentList.begin() + static_cast<std::ptrdiff_t>(std::min(fit, listedLeft)));
     return guarded([this, peer, items, watch = done(seqs[fit - 1])]() {
@@ -1178,6 +1258,10 @@ void GroupEngine::deliveredLocked(const std::string& fingerprint, const std::int
         store_.clearOffline(fingerprint);
         member.cursor = std::max(member.cursor, seq);
         saveLocked(member);
+        const auto history = histories_.find(fingerprint);
+        if (history != histories_.end() && member.cursor >= history->second.run.upTo) {
+            endHistoryLocked(fingerprint);
+        }
         return;
     }
     if (outcome.errorCode == kDeliveryRejected) {

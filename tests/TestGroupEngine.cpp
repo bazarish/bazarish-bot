@@ -60,6 +60,11 @@ struct Sent {
     std::string after;
 };
 
+std::string stepOf(const std::optional<client::GroupHistory>& history)
+{
+    return history ? std::to_string(history->done) + "/" + std::to_string(history->total) : "-";
+}
+
 struct Fake {
     std::vector<Sent> sent;
     std::vector<std::string> accepted;
@@ -79,6 +84,8 @@ struct Fake {
     int told = 0;
     std::vector<std::pair<std::string, std::string>> seedAsks;
     std::map<std::pair<std::string, std::string>, nlohmann::json> offers;
+    // Each relayed item's own count of the history, "done/total" or "-".
+    std::map<std::string, std::vector<std::string>> steps;
 
     client::OutboundCourier::Outcome outcomeFor(const std::string& peer) const
     {
@@ -127,6 +134,8 @@ GroupLink linkFor(Fake& fake)
             throw std::runtime_error("no delivery pass for this contact yet: " + peer);
         }
         for (const client::RelayedPost& post : posts) {
+            fake.steps[peer].push_back((post.kind == client::RelayKind::ePost ? post.id : "*") + " "
+                + stepOf(post.history));
             switch (post.kind) {
             case client::RelayKind::ePost:
                 fake.sent.push_back({"relay", peer, post.id, post.text, post.author, {}, {},
@@ -502,6 +511,91 @@ void checkPostRate(const fs::path& dir)
 
 }  // namespace
 
+void checkHistory(const fs::path& dir)
+{
+    using Steps = std::vector<std::string>;
+    constexpr std::size_t kTwoItems = 2;
+    std::int64_t now = 1000;
+    Fake fake;
+    std::optional<GroupEngine> engine;
+    engine.emplace(dir / "history.db", linkFor(fake), [&now]() { return now; });
+    const auto stepFor = [&engine](const std::string& peer) { return stepOf(engine->blockFor(peer).history); };
+    const std::string ann = member();
+    const std::string bea = member();
+    const std::string cal = member();
+    const std::string dee = member();
+
+    join(*engine, fake, ann, "Ann");
+    CHECK(stepFor(ann) == "-");
+    for (const char* const id : {"h1", "h2", "h3"}) {
+        engine->onIncoming(textFrom(ann, id, id));
+    }
+    pump(*engine);
+
+    fake.batchCap = kTwoItems;
+    join(*engine, fake, bea, "Bea");
+    CHECK(stepFor(bea) == "0/3");
+    engine->pumpOnce();
+    CHECK(fake.steps[bea] == (Steps{"* 0/3", "h1 1/3"}));
+    CHECK(stepFor(bea) == "1/3");
+    engine->onIncoming(textFrom(ann, "h4", "h4"));
+    pump(*engine);
+    CHECK(fake.steps[bea] == (Steps{"* 0/3", "h1 1/3", "h2 2/3", "h3 3/3", "h4 -"}));
+    CHECK(stepFor(bea) == "-");
+
+    // The author gets no copy of their own posts, so they are not promised one.
+    engine->onIncoming(textFrom(bea, "b1", "b1"));
+    pump(*engine);
+    client::IncomingMessage anew = incoming(bea, "contact.request");
+    anew.e2eId = "bea-anew";
+    engine->onIncoming(anew);
+    CHECK(stepFor(bea) == "0/4");
+    pump(*engine);
+    CHECK(stepFor(bea) == "-");
+
+    // Coming back by writing goes on from where the member stopped.
+    engine->exclude(bea);
+    engine->onIncoming(textFrom(ann, "h5", "h5"));
+    pump(*engine);
+    fake.steps.clear();
+    engine->onIncoming(textFrom(bea, "back", "b2"));
+    CHECK(stepFor(bea) == "0/1");
+    pump(*engine);
+    CHECK(fake.steps[bea] == (Steps{"* 0/1", "h5 1/1"}));
+
+    // The rest of the history deleted on the way still ends it.
+    fake.batchCap = 1;
+    join(*engine, fake, cal, "Cal");
+    engine->pumpOnce();
+    engine->pumpOnce();
+    CHECK(fake.steps[cal] == (Steps{"* 0/7", "h1 1/7"}));
+    for (const char* const id : {"h2", "h3", "h4", "h5", "b1", "b2"}) {
+        engine->deletePost(id);
+    }
+    pump(*engine);
+    CHECK(stepFor(cal) == "-");
+    CHECK(fake.steps[cal].back().ends_with(" -"));
+
+    // A restart halfway goes on with the same total.
+    for (const char* const id : {"n1", "n2", "n3"}) {
+        engine->onIncoming(textFrom(ann, id, id));
+    }
+    fake.batchCap = 1;
+    join(*engine, fake, dee, "Dee");
+    engine->pumpOnce();
+    engine->pumpOnce();
+    CHECK(stepFor(dee) == "1/4");
+    engine.reset();
+    engine.emplace(dir / "history.db", linkFor(fake), [&now]() { return now; });
+    CHECK(stepFor(dee) == "0/4");
+    fake.steps.clear();
+    fake.batchCap = std::numeric_limits<std::size_t>::max();
+    pump(*engine);
+    std::erase_if(fake.steps[dee], [](const std::string& step) { return step.starts_with("*"); });
+    CHECK(fake.steps[dee] == (Steps{"n1 2/4", "n2 3/4", "n3 4/4"}));
+    CHECK(stepFor(dee) == "-");
+}
+
 int main()
 try {
     const testutil::ScratchDir scratch("group");
@@ -515,6 +609,7 @@ try {
     const std::string eve = Identity::generate().fingerprint();
     const std::string ivy = Identity::generate().fingerprint();
     const std::string kIvyIntro = "Hello, I am Ivy.\nA friend sent me.";
+    checkHistory(dir);
 
     {
         GroupEngine engine(dir / "group.db", linkFor(fake), [&now]() { return now; });

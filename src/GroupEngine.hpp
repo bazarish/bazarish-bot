@@ -108,6 +108,8 @@ private:
         const client::IncomingMessage& message, const Prefetched& prefetched, Actions& actions);
     void joinLocked(Member& member, Actions& actions);
     void admitLocked(Member& member);
+    void beginHistoryLocked(const Member& member);
+    void endHistoryLocked(const std::string& peer);
     void decideLocked(std::int64_t number, bool allow, const std::string& byName, Actions& actions);
     void postLocked(Member& member, const client::IncomingMessage& message,
         const Prefetched& prefetched, Actions& actions);
@@ -163,6 +165,12 @@ private:
     // In flight to a member whose server does not answer: held by the outbox, not by a slot.
     std::set<std::string> waiting_;
     std::set<std::string> renaming_;
+    struct HistoryProgress {
+        HistoryRun run;
+        // Through the relays handed to the outbox, delivered or not.
+        std::int64_t done = 0;
+    };
+    std::map<std::string, HistoryProgress> histories_;
     std::map<std::string, std::string> joinRequests_;
     std::map<std::string, std::int64_t> seedAskedAt_;
     struct PostWindow {

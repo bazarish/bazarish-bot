@@ -99,6 +99,12 @@ struct RosterChange {
     std::int64_t total = 0;
 };
 
+// The posts a newcomer receives before new ones: those through this log seq.
+struct HistoryRun {
+    std::int64_t upTo = 0;
+    std::int64_t total = 0;
+};
+
 struct JoinRequest {
     std::int64_t number = 0;
     std::string fingerprint;
@@ -140,6 +146,12 @@ public:
     std::vector<LogEntry> logAfter(std::int64_t seq, std::int64_t limit) const;
     std::int64_t lastSeq() const;
     std::int64_t seqBeforeLastPosts(std::int64_t count) const;
+
+    std::map<std::string, HistoryRun> historyRuns() const;
+    void setHistoryRun(const std::string& fingerprint, const HistoryRun& run);
+    void endHistoryRun(const std::string& fingerprint);
+    // Posts with after < seq <= upTo that this member did not write.
+    std::int64_t postsBetween(std::int64_t after, std::int64_t upTo, const std::string& leavingOut) const;
 
     std::int64_t appendRoster(const RosterChange& change);
     std::optional<RosterChange> roster(std::int64_t seq) const;
