@@ -26,7 +26,8 @@ const kRetryMs = 3000;
 const kSaidShownMs = 1600;
 const kAliasSigil = "!";
 const kAliasIdlePollMs = 5000;
-const kDepositCheckMs = 30000;
+const kAliasBackgroundActions = ["refresh", "deposit.quote", "deposit.check"];
+const kDepositCheckMs = 120000;
 const kDefaultDepositUsd = 10;
 const kTrocadorPayUrl = "https://trocador.app/anonpay/?ticker_to=xmr&network_to=Mainnet";
 const kTrocadorRef = "NkGyQ90sT4";
@@ -1012,11 +1013,34 @@ function aliasDoneText(done) {
     return said[done.action] || "";
 }
 
+function aliasRunningText(body) {
+    if (body.action === undefined) {
+        return body.resolving ? t("Pointing %1 here", body.alias) : t("Unpointing %1", body.alias);
+    }
+    const said = {
+        "deposit.open": t("Opening a deposit"),
+        "deposit.redeem": t("Taking the deposit into the wallet"),
+        "deposit.remove": t("Deleting the deposit"),
+        buy: t("Buying %1", body.subject),
+        renew: t("Renewing %1", body.subject),
+        receive: t("Making a receiving code for %1", body.subject),
+        offer: t("Giving %1 away", body.subject),
+        accept: t("Taking %1", body.subject),
+        "tokens.give": t("Sending %1 USD", body.usd),
+        "tokens.take": t("Receiving into the wallet"),
+        "gift.return": t("Receiving into the wallet"),
+        "cell.make": t("Creating the wallet storage"),
+    };
+    return said[body.action] || "";
+}
+
 async function viewAliases() {
     const view = node("section", "view");
     view.append(node("h1", "view-title", t("Aliases")));
     let state = await call("GET", base() + "/aliases");
     let pending = null;
+    let queued = null;
+    let backgroundError = false;
     let chosenDeposit = "";
     const askedQuote = {};
     let lastDepositCheck = 0;
@@ -1024,7 +1048,11 @@ async function viewAliases() {
 
     const status = node("p", "hint view-status");
     const summary = node("article", "panel-box");
+    const balanceRow = node("div", "balance-row");
     const balance = node("p", "view-title");
+    const balanceSpin = node("span", "spinner");
+    const balanceNote = node("span", "hint balance-note");
+    balanceRow.append(balance, balanceSpin, balanceNote);
     const shortNote = node("p", "hint");
     const storage = node("div");
     const storageButton = node("button", "btn");
@@ -1032,7 +1060,7 @@ async function viewAliases() {
     storageFooter.append(storageButton);
     storage.append(node("p", "hint",
         t("The wallet storage syncs the wallet between devices. Without it the wallet is kept only here.")), storageFooter);
-    summary.append(node("p", "block-title", t("Wallet")), balance, shortNote, storage);
+    summary.append(balanceRow, shortNote, storage);
 
     const mine = node("article", "panel-box");
     mine.append(node("p", "block-title", t("My aliases")));
@@ -1076,7 +1104,7 @@ async function viewAliases() {
         receiveCode, node("label", "field-label", t("Offer code")), offerInput, takeFooter);
 
     const wallet = node("article", "panel-box");
-    wallet.append(node("p", "block-title", t("Deposits")));
+    wallet.append(node("p", "block-title", t("Wallet")));
     const walletIntro = node("p", "hint", t("The wallet is paid in Monero through a deposit address"));
     const depositBox = node("div");
     const depositUsd = node("input", "field");
@@ -1084,7 +1112,7 @@ async function viewAliases() {
     depositUsd.min = "1";
     depositUsd.value = String(kDefaultDepositUsd);
     const depositPay = node("div");
-    const depositList = node("div", "rows");
+    const depositList = node("div", "rows deposit-list");
     const openDeposit = node("button", "btn", t("New deposit address"));
     const depositsFull = node("p", "hint");
     const openFooter = node("p", "form-footer");
@@ -1124,28 +1152,65 @@ async function viewAliases() {
     };
     const quoted = (deposit) => deposit !== null && deposit.quoteUntil !== undefined
         && deposit.quoteUntil > Math.floor(Date.now() / kMsPerSecond);
-    const busy = () => state.busy !== "" || pending !== null;
+    const inBackground = (action) => kAliasBackgroundActions.includes(action);
+    const asking = () => state.busy !== "" || pending !== null;
+    const busy = () => queued !== null
+        || (asking() && !inBackground(pending !== null ? pending.action : state.busy));
 
     const act = async (body, onDone) => {
-        status.textContent = "";
+        const action = body.action || "point";
+        if (!inBackground(action)) {
+            status.textContent = "";
+            backgroundError = false;
+        }
+        if (asking()) {
+            queued = {body, onDone, label: aliasRunningText(body)};
+            draw();
+            return;
+        }
+        const started = {action, onDone, accepted: false, label: aliasRunningText(body)};
+        pending = started;
+        draw();
         try {
             state = await call("POST", base() + "/aliases", body);
-            pending = {action: body.action || "point", onDone};
+            started.accepted = true;
             draw();
         } catch (error) {
+            pending = null;
+            draw();
+            backgroundError = inBackground(action);
             showError(status, error);
         }
+        sendQueued();
+    };
+
+    const sendQueued = () => {
+        if (queued === null || asking()) {
+            return;
+        }
+        const next = queued;
+        queued = null;
+        act(next.body, next.onDone);
     };
 
     const settle = () => {
-        if (pending === null || state.busy !== "" || !state.done || state.done.action !== pending.action) {
+        if (pending === null || !pending.accepted || state.busy !== "" || !state.done
+            || state.done.action !== pending.action) {
             return;
         }
         const finished = pending;
         pending = null;
+        lastDepositCheck = Date.now();
         if (!state.done.ok) {
             if (finished.action !== "deposit.check") {
+                backgroundError = inBackground(finished.action);
                 showError(status, new Error(state.done.error));
+            }
+            return;
+        }
+        if (inBackground(finished.action)) {
+            if (backgroundError) {
+                status.textContent = "";
             }
             return;
         }
@@ -1313,6 +1378,7 @@ async function viewAliases() {
     const drawDeposits = () => {
         const all = walletOf().deposits;
         depositList.textContent = "";
+        depositList.hidden = all.length < 2;
         if (all.length > 1) {
             const shown = currentDeposit();
             for (const deposit of all) {
@@ -1367,9 +1433,11 @@ async function viewAliases() {
     const draw = () => {
         settle();
         const held = walletOf();
-        balance.textContent = held.balanceUsd === undefined ? "..." : t("%1 USD", held.balanceUsd);
+        balance.textContent = t("Balance: %1 USD", held.balanceUsd === undefined ? "..." : held.balanceUsd);
+        balanceSpin.hidden = queued === null && !asking();
+        balanceNote.textContent = queued !== null ? queued.label : (pending !== null ? pending.label : "");
         shortNote.textContent = state.renewalShort ? t("The wallet does not cover the next renewal") : "";
-        buyWallet.textContent = held.balanceUsd === undefined ? "" : t("Wallet: %1 USD", held.balanceUsd);
+        buyWallet.textContent = held.balanceUsd === undefined ? "" : t("Balance: %1 USD", held.balanceUsd);
         storage.hidden = held.ready || !held.balanceUsd;
         storageButton.textContent = t("Create the wallet storage for %1 USD", held.storageFeeUsd);
         storageButton.disabled = busy() || held.balanceUsd < held.storageFeeUsd;
@@ -1381,9 +1449,6 @@ async function viewAliases() {
             button.disabled = busy();
         }
         buyButton.disabled = busy() || buyUsd === 0 || held.balanceUsd === undefined || held.balanceUsd < buyUsd;
-        if (busy()) {
-            status.textContent = t("Asking the alias registry...");
-        }
         drawHeld();
         drawDeposit();
         drawDeposits();
@@ -1465,7 +1530,7 @@ async function viewAliases() {
     };
 
     const upkeep = () => {
-        if (busy()) {
+        if (asking()) {
             return;
         }
         const deposit = currentDeposit();
@@ -1481,7 +1546,6 @@ async function viewAliases() {
             return;
         }
         if (deposit.takeable === 0 && Date.now() - lastDepositCheck >= kDepositCheckMs) {
-            lastDepositCheck = Date.now();
             act({action: "deposit.check", subject: deposit.id});
         }
     };
@@ -1493,11 +1557,12 @@ async function viewAliases() {
         try {
             state = await call("GET", base() + "/aliases");
             draw();
+            sendQueued();
             upkeep();
         } catch (error) {
             showError(status, error);
         }
-        setTimeout(tick, busy() || state.checking ? kPollMs : kAliasIdlePollMs);
+        setTimeout(tick, asking() || state.checking ? kPollMs : kAliasIdlePollMs);
     };
 
     view.append(summary, status, tabbed([mine, buy, receive, wallet, transfers]));

@@ -802,6 +802,54 @@ body.centred {
     margin-top: 1rem;
 }
 
+.deposit-list {
+    margin-top: 1rem;
+}
+
+.balance-row {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.balance-row .view-title {
+    margin: 0;
+    white-space: nowrap;
+}
+
+.balance-note {
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1;
+}
+
+.balance-row + .hint:not(:empty) {
+    margin-top: 0.6rem;
+}
+
+.spinner {
+    flex: none;
+    width: 0.8rem;
+    height: 0.8rem;
+    border: 2px solid var(--bz-line-2);
+    border-top-color: var(--bz-ink-faint);
+    border-radius: 50%;
+    animation: spinner-turn 0.9s linear infinite;
+}
+
+.spinner[hidden] {
+    display: none;
+}
+
+@keyframes spinner-turn {
+    to {
+        transform: rotate(1turn);
+    }
+}
+
 .view > .view-status {
     margin: 0.6rem 0 1rem;
 }
