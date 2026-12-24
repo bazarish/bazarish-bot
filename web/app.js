@@ -26,6 +26,7 @@ const kRetryMs = 3000;
 const kSaidShownMs = 1600;
 const kAliasSigil = "!";
 const kAliasIdlePollMs = 5000;
+const kCatalogPollMs = 30000;
 const kAliasBackgroundActions = ["refresh", "deposit.quote", "deposit.check"];
 const kDepositCheckMs = 120000;
 const kDefaultDepositUsd = 10;
@@ -2093,9 +2094,10 @@ async function viewPublic() {
             }
         };
         top.append(showing, node("p", "hint",
-            t("Anyone can find the name, the status, the invite link and the aliases")), said);
+            t("Anyone can find the name, the description, the invite link and the aliases")), said);
         view.append(top);
 
+        const nextTry = card ? card.nextTryAt * kMsPerSecond : 0;
         const current = node("article", "panel-box");
         current.append(node("p", "block-title", t("Card in the catalog")));
         let stateText = "";
@@ -2105,8 +2107,11 @@ async function viewPublic() {
             stateText = t("Removed from search");
         } else if (card && card.takenBy > 0) {
             stateText = t("Published on %1 catalog nodes", String(card.takenBy));
-        } else if (state.listed) {
+        } else if (state.listed && (!card || card.note || card.miningBytes > 0)) {
             stateText = t("Not published yet");
+        } else if (state.listed) {
+            stateText = Date.now() < nextTry ? t("Will be published after %1", when(nextTry))
+                : t("Being published...");
         }
         if (stateText) {
             current.append(node("p", "hint", stateText));
@@ -2115,20 +2120,23 @@ async function viewPublic() {
             current.append(facts([
                 [t("Last published"), when(card.issuedAt * kMsPerSecond)],
                 [t("Name"), card.name],
-                [t("Status"), card.about],
+                [t("Description"), card.about],
                 [t("Aliases"), card.aliases.length > 0
                     ? card.aliases.map((alias) => kAliasSigil + alias).join(" ") : t("No alias")],
             ], false));
         }
         if (card && card.miningBytes > 0) {
-            current.append(node("p", "hint", t("Proof of work: mining, difficulty %1 zero bytes, since %2",
+            current.append(node("p", "hint", t("Proof-Of-Work: %1, mining since %2",
                 String(card.miningBytes), when(card.miningSince * kMsPerSecond))));
         } else if (card && card.powBytes > 0) {
             current.append(node("p", "hint",
-                t("Proof of work: done, difficulty %1 zero bytes", String(card.powBytes))));
+                t("Proof-Of-Work: %1", String(card.powBytes))));
         }
         if (card && card.note) {
-            current.append(node("p", "hint", card.note));
+            current.append(node("p", "hint", card.noNodeAnswered ? t("No catalog node answered") : card.note));
+            if (Date.now() < nextTry) {
+                current.append(node("p", "hint", t("Next attempt after %1", when(nextTry))));
+            }
         }
         const refreshed = node("p", "hint");
         const footer = node("p", "form-footer");
@@ -2179,13 +2187,24 @@ async function viewPublic() {
         picks.append(picked);
         view.append(picks);
     };
+    const refresh = async () => {
+        if (!view.isConnected) {
+            return;
+        }
+        try {
+            draw(await call("GET", base() + "/catalog"));
+        } finally {
+            setTimeout(refresh, kCatalogPollMs);
+        }
+    };
     draw(await call("GET", base() + "/catalog"));
+    setTimeout(refresh, kCatalogPollMs);
     return view;
 }
 
 function statusBlock(account) {
     const block = node("div", "block");
-    block.append(node("p", "block-title", t("Status")));
+    block.append(node("p", "block-title", t("Description")));
     const words = node("textarea", "field");
     words.value = account.statusText || "";
     words.placeholder = t("Seen by the contacts");

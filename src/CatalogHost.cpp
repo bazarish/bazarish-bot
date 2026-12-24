@@ -117,6 +117,8 @@ CatalogHost::CatalogHost(
             published.removed = entry.at("removed").get<bool>();
             published.farewell = fromHex(entry.value("farewell", std::string()));
             published.gone = entry.value("gone", false);
+            published.takenBy = entry.value("takenBy", std::size_t{0});
+            published.note = entry.value("note", std::string());
             published_[fingerprint] = published;
         }
     }
@@ -186,7 +188,7 @@ void CatalogHost::save() const
             {"powBytes", published.powBytes}, {"republishAt", published.republishAt}, {"retryAt", published.retryAt},
             {"content", published.content}, {"name", published.name}, {"about", published.about},
             {"aliases", published.aliases}, {"removed", published.removed}, {"farewell", toHex(published.farewell)},
-            {"gone", published.gone}};
+            {"gone", published.gone}, {"takenBy", published.takenBy}, {"note", published.note}};
     }
     writePrivateFile(dir_ / kPublishedFile, held.dump());
 }
@@ -422,7 +424,7 @@ void CatalogHost::sendFarewells(const std::uint64_t now)
         }
         Published& held = found->second;
         if (taken == 0) {
-            held.note = answers.empty() ? "no catalog node answered" : answers.front().refused + ": " + answers.front().reason;
+            held.note = answers.empty() ? kNoNodeAnswered : answers.front().refused + ": " + answers.front().reason;
             held.retryAt = now + kRetrySeconds + jitter(kRetrySeconds);
             log::info("catalog: a farewell was not taken: {}", held.note);
             save();
@@ -505,7 +507,7 @@ void CatalogHost::serve(Account& account, const bool listed, const std::uint64_t
     const std::vector<catalog::PublishAnswer> answers = send(wire, now);
     std::optional<catalog::Floor> floor;
     std::size_t takenBy = 0;
-    std::string note = answers.empty() ? "no catalog node answered" : std::string();
+    std::string note = answers.empty() ? kNoNodeAnswered : std::string();
     for (const catalog::PublishAnswer& answer : answers) {
         if (answer.taken) {
             ++takenBy;

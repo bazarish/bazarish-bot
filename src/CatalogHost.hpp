@@ -24,6 +24,8 @@ namespace bazarish::bot {
 
 std::string catalogAliasKey(const std::string& alias, const std::string& word);
 
+inline constexpr char kNoNodeAnswered[] = "no catalog node answered";
+
 class CatalogHost {
 public:
     using AccountList = std::function<std::vector<std::shared_ptr<Account>>()>;

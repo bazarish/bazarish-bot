@@ -70,8 +70,8 @@ its own, so the service runs first with the same config:
 sudo -u bazarish /usr/libexec/bazarish-bot/bazarish-bot --config /etc/bazarish/bot.json --invite
 ```
 
-Open the link in the desktop client, or scan its QR code there (New chat,
-Bots and groups, plus). The client signs in with the open account's key and
+Open the link in the desktop client, or scan its QR code there (Settings,
+My servers, Add your own server). The client signs in with the open account's key and
 lists the server; further administrators are invited from the client or the
 web interface.
 

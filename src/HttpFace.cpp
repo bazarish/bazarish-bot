@@ -1110,7 +1110,8 @@ nlohmann::json HttpFace::catalogJson(Account& account)
             {"leaving", !listing->farewell.empty()}, {"takenBy", listing->takenBy}, {"note", listing->note},
             {"name", listing->name}, {"about", listing->about}, {"aliases", listing->aliases},
             {"powBytes", listing->powBytes}, {"miningBytes", listing->miningBytes},
-            {"miningSince", listing->miningSince},
+            {"miningSince", listing->miningSince}, {"nextTryAt", listing->retryAt},
+            {"noNodeAnswered", listing->note == kNoNodeAnswered},
             {"refreshAt", listing->issuedAt == 0 ? 0 : listing->issuedAt + catalog::kMinReissueSeconds}};
     }
     return described;
