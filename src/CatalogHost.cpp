@@ -586,11 +586,13 @@ std::vector<Bytes> CatalogHost::proveAliases(catalog::ListingBody& body, const s
     }
     const registry::RegistryLink link
         = client::registryLinkOverI2p(router_, settings_.privacy(), kLabel, client::registryFloorIn(dir_));
+    std::vector<std::string> hosts = link.readHosts;
+    shuffleSecurely(hosts);
     const Descriptor own = parseDescriptor(body.invite);
     std::vector<AliasQuery> proven;
     for (const AliasQuery& alias : body.aliases) {
         const registry::NameSlot slot = registry::deriveSlot(alias);
-        for (const std::string& host : link.readHosts) {
+        for (const std::string& host : hosts) {
             const std::optional<Bytes> answer = link.get(host, registry::slotTarget(slot.slot));
             if (!answer.has_value()) {
                 continue;
