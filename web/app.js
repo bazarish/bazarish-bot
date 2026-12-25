@@ -122,7 +122,11 @@ function offlineFor(ms) {
     return t("offline %1 min", Math.max(1, Math.floor(ms / kMsPerMinute)));
 }
 
-async function call(method, path, body) {
+function call(method, path, body) {
+    return window.bazarishBusy.track(method, ask(method, path, body));
+}
+
+async function ask(method, path, body) {
     const options = {method, headers: {}};
     if (body !== undefined) {
         options.headers["Content-Type"] = "application/json";
@@ -939,7 +943,8 @@ function aliasFull(alias) {
 }
 
 function aliasState(alias) {
-    const until = t("until %1", new Date(alias.notAfter * kMsPerSecond).toISOString().slice(0, kDateChars));
+    const until = t("%1 USD/year", alias.priceUsd) + ", "
+        + t("until %1", new Date(alias.notAfter * kMsPerSecond).toISOString().slice(0, kDateChars));
     if (!alias.resolving) {
         return until + ", " + t("answers nobody");
     }
@@ -1556,7 +1561,7 @@ async function viewAliases() {
             return;
         }
         try {
-            state = await call("GET", base() + "/aliases");
+            state = await ask("GET", base() + "/aliases");
             draw();
             sendQueued();
             upkeep();
@@ -2365,7 +2370,7 @@ function linkLine(link) {
 async function drawLink() {
     const held = el("linkState");
     try {
-        held.replaceChildren(linkLine(await call("GET", "/ui/link")));
+        held.replaceChildren(linkLine(await ask("GET", "/ui/link")));
     } catch (error) {
         showError(held, error);
     }
@@ -2455,7 +2460,7 @@ function transportCard(settings) {
     return transport;
 }
 
-function adminsCard(settings) {
+async function adminsCard() {
     const box = node("article", "panel-box");
     box.append(node("p", "block-title", t("Administrators")));
     const list = node("ul", "facts");
@@ -2520,7 +2525,7 @@ function adminsCard(settings) {
     };
     footer.append(invite);
     box.append(footer, invited, said);
-    draw();
+    await draw();
     return box;
 }
 
@@ -3253,7 +3258,7 @@ async function viewSystem() {
     ], false));
     view.append(service);
 
-    view.append(transportCard(settings), adminsCard(settings), systemRestartCard(),
+    view.append(transportCard(settings), await adminsCard(), systemRestartCard(),
         systemBackupCard());
     return view;
 }
@@ -3387,77 +3392,97 @@ const views = {
     system: viewSystem,
 };
 
+function crumbs() {
+    const route = currentRoute();
+    const account = accounts.find((known) => known.id === route.account);
+    return account && route.view !== "overview" ? labelOf(account) : "";
+}
+
+function titleNow() {
+    const {view} = currentRoute();
+    if (view === "add" || view === "system") {
+        return view === "add" ? t("Add account") : t("System");
+    }
+    return view === "overview" ? "" : [viewLabel(view), crumbs()];
+}
+
 async function render() {
     polling++;
     const mine = ++rendering;
-    const superseded = () => mine !== rendering;
-    try {
-        accounts = await call("GET", "/ui/accounts");
-        if (superseded()) {
-            return;
-        }
-        const route = currentRoute();
-        if (route.account !== accountId) {
-            accountId = route.account;
-            menuOpen = true;
-            peer = null;
-            editing = null;
-            names = {};
-            lastEventId = 0;
-        }
-        await drawSidebar();
-        if (superseded()) {
-            return;
-        }
-        const summary = accounts.find((account) => account.id === accountId);
-        const needsOpen = ["chats", "contacts", "aliases", "publicity", "sign", "api", "group", "members",
-            "requests", "posts", "seeder"].includes(route.view);
-        if (needsOpen && summary && !summary.running) {
-            const waiting = node("section", "view");
-            waiting.append(node("h1", "view-title", viewLabel(route.view)));
-            waiting.append(node("p", "empty",
-                t("The account is not open: %1", summary.status)));
-            content().replaceChildren(waiting);
-            return;
-        }
-        if (summary && summary.running && summary.kind !== "group") {
-            const contacts = await call("GET", base() + "/contacts");
-            names = {};
-            for (const contact of contacts) {
-                if (contact.name) {
-                    names[contact.fingerprint] = contact.name;
-                }
+    const drawn = await window.bazarishBusy.show(content(), language + " " + location.hash,
+        accounts.length > 0 ? titleNow() : "", (page) => fill(page, () => mine !== rendering));
+    if (!drawn) {
+        return;
+    }
+    const log = document.querySelector("#thread .log");
+    if (log) {
+        log.scrollTop = log.scrollHeight;
+        document.querySelector("#thread .composer .field").focus();
+    }
+    const summary = accounts.find((account) => account.id === accountId);
+    if (summary && summary.running && watched !== accountId) {
+        watch(accountId);
+    }
+}
+
+async function fill(page, superseded) {
+    accounts = await call("GET", "/ui/accounts");
+    if (superseded()) {
+        return;
+    }
+    const route = currentRoute();
+    if (route.account !== accountId) {
+        accountId = route.account;
+        menuOpen = true;
+        peer = null;
+        editing = null;
+        names = {};
+        lastEventId = 0;
+    }
+    await drawSidebar();
+    if (superseded()) {
+        return;
+    }
+    const summary = accounts.find((account) => account.id === accountId);
+    const needsOpen = ["chats", "contacts", "aliases", "publicity", "sign", "api", "group", "members",
+        "requests", "posts", "seeder"].includes(route.view);
+    if (needsOpen && summary && !summary.running) {
+        const waiting = node("section", "view");
+        waiting.append(node("h1", "view-title", viewLabel(route.view)));
+        waiting.append(node("p", "empty", t("The account is not open: %1", summary.status)));
+        page.append(waiting);
+        return;
+    }
+    if (summary && summary.running && summary.kind !== "group") {
+        const contacts = await call("GET", base() + "/contacts");
+        names = {};
+        for (const contact of contacts) {
+            if (contact.name) {
+                names[contact.fingerprint] = contact.name;
             }
         }
-        const drawn = await views[route.view]();
-        if (superseded()) {
-            return;
-        }
-        content().replaceChildren(drawn);
-        if (route.view === "chats") {
-            await drawChats();
-            await drawThread();
-        }
-        decorateCopies(content());
-        if (summary && summary.running && watched !== accountId) {
-            watch(accountId);
-        }
-    } catch (error) {
-        if (superseded()) {
-            return;
-        }
-        const failed = node("section", "view");
-        failed.append(node("h1", "view-title", t("Something went wrong")));
-        failed.append(node("p", "hint error-text", error.message));
-        content().replaceChildren(failed);
     }
+    const drawn = await views[route.view]();
+    if (superseded()) {
+        return;
+    }
+    page.append(drawn);
+    const title = drawn.querySelector(".view-title");
+    if (crumbs() && title) {
+        title.prepend(node("span", "crumbs", crumbs()));
+    }
+    if (route.view === "chats") {
+        await drawChats();
+        await drawThread();
+    }
+    decorateCopies(page);
 }
 
 async function watch(account) {
     watched = account;
     while (watched === account) {
         try {
-            const answer = await call("GET", "/ui/accounts/" + account + "/events?since="
+            const answer = await ask("GET", "/ui/accounts/" + account + "/events?since="
                 + lastEventId + "&wait=" + kEventWaitSeconds);
             if (watched !== account) {
                 return;

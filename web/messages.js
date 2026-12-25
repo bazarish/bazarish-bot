@@ -1,6 +1,8 @@
 // Bazarish project (c) 2026
 window.bazarishMessages = {
     "ar": {
+        "The server does not answer": "الخادم لا يستجيب",
+        "Data as of %1": "البيانات حتى ⁦%1⁩",
         "Balance: %1 USD": "الرصيد: ⁦%1⁩ دولار",
         "Being published...": "جارٍ النشر...",
         "Buying %1": "جارٍ شراء ⁦%1⁩",
@@ -251,7 +253,6 @@ window.bazarishMessages = {
         "Sign this challenge with your Bazarish account key and paste the signature": "وقّع هذا الطلب بمفتاح حسابك في Bazarish والصق التوقيع",
         "Sign this challenge with your Bazarish account key and paste the signature.": "وقّع هذا الطلب بمفتاح حسابك في Bazarish والصق التوقيع.",
         "Signature": "التوقيع",
-        "Something went wrong": "حدث خطأ ما",
         "Start": "تشغيل",
         "Starting": "جارٍ التشغيل",
         "Description": "الوصف",
@@ -339,6 +340,7 @@ window.bazarishMessages = {
         "Suspended": "موقوف",
         "Users": "المستخدمون",
         "%1 USD a year": "⁦%1⁩ دولار سنويًا",
+        "%1 USD/year": "⁦%1⁩ دولار/سنة",
         "%1 USD left the wallet": "خرج ⁦%1⁩ دولار من المحفظة",
         "%1 USD received": "تم استلام ⁦%1⁩ دولار",
         "%1 USD returned": "أُعيد ⁦%1⁩ دولار",
@@ -406,6 +408,8 @@ window.bazarishMessages = {
         "until %1": "حتى %1"
     },
     "es": {
+        "The server does not answer": "El servidor no responde",
+        "Data as of %1": "Datos de las %1",
         "Balance: %1 USD": "Saldo: %1 USD",
         "Being published...": "Publicándose...",
         "Buying %1": "Comprando %1",
@@ -656,7 +660,6 @@ window.bazarishMessages = {
         "Sign this challenge with your Bazarish account key and paste the signature": "Firma este desafío con la clave de tu cuenta de Bazarish y pega la firma",
         "Sign this challenge with your Bazarish account key and paste the signature.": "Firma este desafío con la clave de tu cuenta de Bazarish y pega la firma.",
         "Signature": "Firma",
-        "Something went wrong": "Algo salió mal",
         "Start": "Iniciar",
         "Starting": "Iniciando",
         "Description": "Descripción",
@@ -744,6 +747,7 @@ window.bazarishMessages = {
         "Suspended": "Suspendido",
         "Users": "Usuarios",
         "%1 USD a year": "%1 USD al año",
+        "%1 USD/year": "%1 USD/año",
         "%1 USD left the wallet": "Han salido %1 USD del monedero",
         "%1 USD received": "Recibidos %1 USD",
         "%1 USD returned": "Devueltos %1 USD",
@@ -811,6 +815,8 @@ window.bazarishMessages = {
         "until %1": "hasta %1"
     },
     "ru": {
+        "The server does not answer": "Сервер не отвечает",
+        "Data as of %1": "Данные на %1",
         "Balance: %1 USD": "Баланс: %1 USD",
         "Being published...": "Публикуется...",
         "Buying %1": "Покупка %1",
@@ -1061,7 +1067,6 @@ window.bazarishMessages = {
         "Sign this challenge with your Bazarish account key and paste the signature": "Подпишите запрос ключом аккаунта Bazarish и вставьте подпись",
         "Sign this challenge with your Bazarish account key and paste the signature.": "Подпишите запрос ключом аккаунта Bazarish и вставьте подпись.",
         "Signature": "Подпись",
-        "Something went wrong": "Что-то пошло не так",
         "Start": "Запустить",
         "Starting": "Запуск",
         "Description": "Описание",
@@ -1149,6 +1154,7 @@ window.bazarishMessages = {
         "Suspended": "Приостановлен",
         "Users": "Пользователи",
         "%1 USD a year": "%1 USD в год",
+        "%1 USD/year": "%1 USD/год",
         "%1 USD left the wallet": "Из кошелька списано %1 USD",
         "%1 USD received": "Получено %1 USD",
         "%1 USD returned": "Возвращено %1 USD",
@@ -1216,6 +1222,8 @@ window.bazarishMessages = {
         "until %1": "до %1"
     },
     "zh": {
+        "The server does not answer": "服务器无响应",
+        "Data as of %1": "数据截至 %1",
         "Balance: %1 USD": "余额：%1 USD",
         "Being published...": "正在发布...",
         "Buying %1": "正在购买 %1",
@@ -1466,7 +1474,6 @@ window.bazarishMessages = {
         "Sign this challenge with your Bazarish account key and paste the signature": "用你的 Bazarish 账户密钥签署此质询，然后粘贴签名",
         "Sign this challenge with your Bazarish account key and paste the signature.": "用你的 Bazarish 账户密钥签署此质询，然后粘贴签名。",
         "Signature": "签名",
-        "Something went wrong": "出了点问题",
         "Start": "启动",
         "Starting": "正在启动",
         "Description": "简介",
@@ -1554,6 +1561,7 @@ window.bazarishMessages = {
         "Suspended": "已暂停",
         "Users": "用户",
         "%1 USD a year": "每年 %1 USD",
+        "%1 USD/year": "%1 USD/年",
         "%1 USD left the wallet": "已从钱包转出 %1 USD",
         "%1 USD received": "已收到 %1 USD",
         "%1 USD returned": "已退回 %1 USD",
