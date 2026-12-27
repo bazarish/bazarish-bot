@@ -60,6 +60,8 @@ public:
     void open();
     void close();
     void closeOnServer();
+    void storageFailed(const std::string& reason);
+    const std::filesystem::path& file() const { return accountFile_; }
 
     Settings::AccountKind kind() const;
     std::shared_ptr<GroupEngine> group() const;
@@ -220,11 +222,16 @@ private:
     void maintain();
     std::optional<std::int64_t> aliasAttemptAtMs() const;
     void waitForEvents(const client::Session::ContactFetchContext& context);
-    bool drainMailbox();
+    void drainMailbox();
+    void takeIncoming(const client::IncomingMessage& item);
     void registerAgain();
     bool storeIncoming(const client::IncomingMessage& item);
     void acknowledge(const client::IncomingMessage& item);
     void bringUp();
+    void shutDown();
+    bool attempt(std::string_view what, const std::function<void()>& work);
+    client::TransferEventFn transferHandler(
+        const std::shared_ptr<Transfers>& transfers, const std::shared_ptr<Transcript>& transcript);
     client::Session& openSession() const;
     void applyKind(client::Session& session) const;
     // Called under sessionMutex_; the watch itself never takes it.

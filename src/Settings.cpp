@@ -282,6 +282,9 @@ void Settings::rememberAccount(
     const std::lock_guard<std::mutex> lock(mutex_);
     const bool known = accounts_.count(account) > 0;
     AccountEntry& entry = accounts_[account];
+    if (known && entry.fingerprint == fingerprint && entry.kind == kind) {
+        return;
+    }
     if (!known) {
         entry.acceptsContacts = kind == AccountKind::eBot;
     }

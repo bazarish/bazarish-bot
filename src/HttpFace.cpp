@@ -1181,6 +1181,9 @@ void HttpFace::apiRoutes(http::Server& server, const std::string& onlyAccount)
         }
         try {
             return unstored(handler(*account, request));
+        } catch (const client::StorageError& error) {
+            account->storageFailed(error.what());
+            return failure(503, "the account is not open: " + account->status());
         } catch (const std::exception& error) {
             return failure(400, error.what());
         }
@@ -1791,7 +1794,12 @@ void HttpFace::accountRoutes(http::Server& server, const Face face)
         }
         try {
             const std::shared_ptr<Account> account = runtime_.account(request.captures.at(0));
-            return unstored(handler(*account, request));
+            try {
+                return unstored(handler(*account, request));
+            } catch (const client::StorageError& error) {
+                account->storageFailed(error.what());
+                return failure(503, "the account is not open: " + account->status());
+            }
         } catch (const std::exception& error) {
             return failure(400, error.what());
         }
@@ -1922,13 +1930,13 @@ void HttpFace::accountRoutes(http::Server& server, const Face face)
         }
         try {
             runtime_.removeAccount(request.captures.at(0));
+            closeApiFront(request.captures.at(0));
             return http::jsonResponse({{"ok", true}});
         } catch (const std::exception& error) {
             return failure(400, error.what());
         }
     });
 
-            closeApiFront(request.captures.at(0));
     server.post(base + "/export", [forAccount](const http::Request& request) {
         return forAccount(request, [](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);

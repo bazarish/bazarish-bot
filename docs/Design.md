@@ -176,9 +176,19 @@ Mail reaches the account the way it reaches every client: the account keeps one
 `events` request open to its own mailbox and reads the mailbox when that request
 says something is waiting, and once when the account comes up. What it reads goes
 into the transcript, and a bot's waiting poll is answered from there at once.
-A wait that fails is asked again. A pass that cannot write what it read to the
-account's database stops that account's receiving, with an error in the log, and
-leaves the mail unacknowledged on the server. Upkeep never reads the mailbox. It
+A wait that fails is asked again, and so is a pass the server did not finish. A
+letter the account cannot take in is dropped with a line in the log and
+acknowledged, so one letter never holds the ones behind it.
+
+An account whose database takes no writes, on a full disk for one, stops: its
+status becomes `failed: ...` with the reason, its mail stays unacknowledged on
+the server, its group or seeder does nothing more, and its API answers `503`.
+The reason is in the log, in the web interface and in the app. The other
+accounts go on. An administrator opens the account again once the cause is gone,
+with the Start button or by restarting the daemon, and it goes on from the mail
+and the relays that waited.
+
+Upkeep never reads the mailbox. It
 sleeps until its next deadline - the client core's own duties, the next message
 the auto-delete timer removes, the delegation renewal and the alias errand - and
 wakes early for an event: news from the outbox, a line written to the

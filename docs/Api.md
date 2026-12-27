@@ -37,7 +37,9 @@ The management routes behind it are `POST` and `DELETE`
 
 While the account is closed or still coming up, every route but `/v1/status`
 answers `503` with the status in it: `{"error": "the account is not open: starting"}`.
-The status is `starting`, `running`, `closed` or `failed: <reason>`.
+The status is `starting`, `running`, `closed` or `failed: <reason>`. An account whose
+database takes no writes, on a full disk for one, is `failed` until an administrator
+starts it again.
 
 Every refusal is `{"error": "<what was wrong>"}` under one of these codes:
 

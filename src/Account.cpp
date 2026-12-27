@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <exception>
 #include <filesystem>
 #include <limits>
 #include <optional>
@@ -36,6 +37,7 @@ constexpr const char* kClosed = "closed";
 constexpr const char* kStarting = "starting";
 constexpr const char* kRunning = "running";
 constexpr std::string_view kFailedPrefix = "failed: ";
+constexpr std::string_view kStorageFailure = "the account stopped, its database takes no writes: ";
 constexpr const char* kNotLeftStatus = "failed: this message did not leave this device";
 constexpr std::int64_t kMaxKeptLines = std::numeric_limits<int>::max();
 
@@ -47,23 +49,6 @@ int keptLines(const std::int64_t keep)
         throw std::invalid_argument(problem);
     }
     return static_cast<int>(keep);
-}
-
-client::TransferEventFn transferHandler(const std::shared_ptr<Transfers>& transfers,
-    const std::shared_ptr<Transcript>& transcript,
-    const std::shared_ptr<Wakeup>& wakeup)
-{
-    return [transfers, transcript, wakeup](const client::TransferEvent& event) {
-        const std::optional<Transfer> moved = transfers->note(event);
-        if (!moved.has_value()) {
-            return;
-        }
-        if (!moved->outgoing && moved->state == transferStateName(client::TransferState::eDone)) {
-            transcript->keepFileAt(moved->peer, moved->messageId, moved->path);
-        }
-        transcript->noteTransfer(moved->peer, moved->messageId, moved->state);
-        wakeup->wake();
-    };
 }
 
 std::size_t liveAliases(const client::Session& session)
@@ -235,18 +220,63 @@ std::string Account::status() const
     return status_;
 }
 
+client::TransferEventFn Account::transferHandler(
+    const std::shared_ptr<Transfers>& transfers, const std::shared_ptr<Transcript>& transcript)
+{
+    return [this, transfers, transcript](const client::TransferEvent& event) {
+        const std::optional<Transfer> moved = transfers->note(event);
+        if (!moved.has_value()) {
+            return;
+        }
+        try {
+            if (!moved->outgoing && moved->state == transferStateName(client::TransferState::eDone)) {
+                transcript->keepFileAt(moved->peer, moved->messageId, moved->path);
+            }
+            transcript->noteTransfer(moved->peer, moved->messageId, moved->state);
+        } catch (const client::StorageError& error) {
+            storageFailed(error.what());
+        }
+        wakeup_->wake();
+    };
+}
+
+void Account::storageFailed(const std::string& reason)
+{
+    {
+        const std::lock_guard<std::mutex> lock(stateMutex_);
+        if (status_ != kRunning && status_ != kStarting) {
+            return;
+        }
+        status_ = std::string(kFailedPrefix) + std::string(kStorageFailure) + reason;
+    }
+    log::error("account {}: {}{}", id_, kStorageFailure, reason);
+    statusChanged_.notify_all();
+    wakeup_->wake();
+}
+
+bool Account::attempt(const std::string_view what, const std::function<void()>& work)
+{
+    try {
+        work();
+        return true;
+    } catch (const client::StorageError& error) {
+        storageFailed(error.what());
+    } catch (const std::exception& error) {
+        log::warn("account {}: {}: {}", id_, what, error.what());
+    }
+    return false;
+}
+
 void Account::open()
 {
     const std::lock_guard<std::mutex> lifecycle(lifecycleMutex_);
+    if (live()) {
+        return;
+    }
+    shutDown();
     {
         const std::lock_guard<std::mutex> lock(stateMutex_);
-        if (status_ == kRunning || status_ == kStarting) {
-            return;
-        }
         status_ = kStarting;
-    }
-    if (starter_.joinable()) {
-        starter_.join();
     }
     stopping_ = false;
     mailGate_.restart();
@@ -310,7 +340,7 @@ void Account::bringUp()
     }
     auto transfers = std::make_shared<Transfers>();
     session->setFileSource(files_);
-    session->setTransferHandler(transferHandler(transfers, transcript, wakeup_));
+    session->setTransferHandler(transferHandler(transfers, transcript));
     session->onServerAnswered([this]() { mailGate_.serverAnswered(); });
     session->onCourierNews([wakeup = wakeup_]() { wakeup->wake(); });
     session->openOutboxWhenAnswered(mailGate_);
@@ -368,7 +398,7 @@ void Account::bringUp()
     }
     {
         const std::lock_guard<std::mutex> lock(stateMutex_);
-        if (!stopping_) {
+        if (!stopping_ && status_ == kStarting) {
             status_ = kRunning;
         }
     }
@@ -380,6 +410,11 @@ void Account::bringUp()
 void Account::close()
 {
     const std::lock_guard<std::mutex> lifecycle(lifecycleMutex_);
+    shutDown();
+}
+
+void Account::shutDown()
+{
     {
         const std::lock_guard<std::mutex> lock(wakeup_->mutex);
         stopping_ = true;
@@ -532,6 +567,7 @@ GroupLink Account::groupLink(client::RelayFitter fitting)
         const std::lock_guard<std::mutex> lock(sessionMutex_);
         openSession().askToSeed(peer, infoHash);
     };
+    link.storageFailed = [this](const std::string& reason) { storageFailed(reason); };
     return link;
 }
 
@@ -562,6 +598,7 @@ SeederLink Account::seederLink()
         const std::lock_guard<std::mutex> lock(sessionMutex_);
         openSession().removeContact(peer);
     };
+    link.storageFailed = [this](const std::string& reason) { storageFailed(reason); };
     return link;
 }
 
@@ -704,7 +741,7 @@ void Account::newAddress()
 void Account::maintain()
 {
     const std::string fingerprint = this->fingerprint();
-    while (!stopping_) {
+    while (!stopping_ && running()) {
         std::uint64_t seen = 0;
         {
             const std::lock_guard<std::mutex> lock(wakeup_->mutex);
@@ -716,32 +753,24 @@ void Account::maintain()
                 lastRenewalMs_);
         if (renewalAt.has_value() && nowMillis() >= *renewalAt) {
             lastRenewalMs_ = nowMillis();
-            try {
+            (void)attempt("delegation not re-issued", [this, &fingerprint]() {
                 const std::lock_guard<std::mutex> lock(sessionMutex_);
                 if (session_ != nullptr) {
                     mailbox_->get().serveDestinationFor(fingerprint, session_->addressKeys());
                     log::info("account {}: delegation re-issued for {}", id_,
                         mailbox_->get().destination(fingerprint));
                 }
-            } catch (const std::exception& error) {
-                log::warn("account {}: delegation not re-issued: {}", id_, error.what());
-            }
+            });
         }
 
-        bool flushFailed = false;
-        try {
+        const bool flushed = attempt("echoes not flushed, next try on the next event", [this]() {
             const std::lock_guard<std::mutex> lock(sessionMutex_);
             if (session_ != nullptr) {
                 session_->flushPendingEchoes();
             }
-        } catch (const std::exception& error) {
-            log::warn("account {}: echoes not flushed, next try on the next event: {}", id_,
-                error.what());
-            flushFailed = true;
-        }
+        });
 
-        bool sweepFailed = false;
-        try {
+        const bool sweepDone = attempt("expired messages not removed, next try on the next event", [this]() {
             bool swept = false;
             {
                 const std::lock_guard<std::mutex> lock(sessionMutex_);
@@ -750,13 +779,9 @@ void Account::maintain()
             if (swept) {
                 wakeup_->wake();
             }
-        } catch (const std::exception& error) {
-            log::warn("account {}: expired messages not removed, next try on the next event: {}",
-                id_, error.what());
-            sweepFailed = true;
-        }
+        });
 
-        try {
+        (void)attempt("alias servicing not started", [this]() {
             std::optional<client::Session::AliasErrandContext> errand;
             {
                 const std::lock_guard<std::mutex> lock(sessionMutex_);
@@ -768,19 +793,17 @@ void Account::maintain()
             if (errand) {
                 startAliasErrand(std::move(*errand), false);
             }
-        } catch (const std::exception& error) {
-            log::warn("account {}: alias servicing not started: {}", id_, error.what());
-        }
+        });
 
         std::optional<std::chrono::milliseconds> wait;
         {
             const std::lock_guard<std::mutex> lock(sessionMutex_);
             const std::int64_t now = nowMillis();
             wait = client::waitForSoonest(now,
-                {flushFailed || session_ == nullptr
+                {!flushed || session_ == nullptr
                         ? std::nullopt
                         : client::atMsAfter(now, session_->untilNextDue()),
-                    sweepFailed || transcript_ == nullptr ? std::nullopt
+                    !sweepDone || transcript_ == nullptr ? std::nullopt
                                                           : transcript_->nextExpiryAt(),
                     client::cadencedAtMs(
                         client::secondToMs(mailbox_->get().destinationRenewalAt(fingerprint)),
@@ -834,31 +857,44 @@ client::Session& Account::openSession() const
 
 void Account::waitForEvents(const client::Session::ContactFetchContext& context)
 {
-    if (!drainMailbox()) {
-        return;
-    }
     std::unique_ptr<client::Client> waiter;
     bool serverWasDown = false;
     bool answered = false;
-    while (!stopping_) {
-        std::vector<client::PendingEntry> waiting;
+    bool drained = false;
+    while (!stopping_ && running()) {
+        bool draining = false;
         mailGate_.asking();
         try {
             if (waiter == nullptr) {
                 waiter = client::Session::makeEventClient(context);
             }
-            waiting = client::Session::waitForMail(*waiter,
+            const std::vector<client::PendingEntry> waiting = client::Session::waitForMail(*waiter,
                 answered ? client::Client::MailWait::eHeld : client::Client::MailWait::eAtOnce,
                 *context.keptMail, *context.devices);
+            if (stopping_ || !running()) {
+                return;
+            }
+            if (!drained || !waiting.empty()) {
+                draining = true;
+                drainMailbox();
+                drained = true;
+            }
             answered = true;
             mailGate_.answered();
             if (serverWasDown) {
                 log::info("account {}: the server behind the facade answers again", id_);
             }
             serverWasDown = false;
+        } catch (const client::StorageError& error) {
+            storageFailed(error.what());
+            return;
         } catch (const std::exception& error) {
             answered = false;
-            log::info("account {}: mail wait failed: {}", id_, error.what());
+            log::info("account {}: {} failed: {}", id_, draining ? "taking mail in" : "mail wait", error.what());
+            if (draining) {
+                // What the server answered to this very pass is no cause for the next one.
+                mailGate_.asking();
+            }
             if (const auto* refusal = dynamic_cast<const client::ApiError*>(&error);
                 refusal != nullptr && refusal->code == ErrorCode::eClientUnregistered) {
                 registerAgain();
@@ -880,82 +916,68 @@ void Account::waitForEvents(const client::Session::ContactFetchContext& context)
             if (waiter != nullptr) {
                 waiter->liftStandOff();
             }
-            continue;
-        }
-        if (stopping_) {
-            return;
-        }
-        if (!waiting.empty() && !drainMailbox()) {
-            return;
         }
     }
 }
 
-bool Account::drainMailbox()
+void Account::drainMailbox()
 {
     std::vector<client::IncomingMessage> arrived;
-    try {
-        const std::lock_guard<std::mutex> lock(sessionMutex_);
-        if (session_ == nullptr) {
-            return true;
-        }
-        arrived = session_->sync(false);
-    } catch (const client::StorageError& error) {
-        log::error("account {}: receiving stopped: {}", id_, error.what());
-        return false;
-    } catch (const std::exception& error) {
-        log::warn("account {}: mailbox: {}", id_, error.what());
-    }
-
-    std::shared_ptr<GroupEngine> group;
     {
         const std::lock_guard<std::mutex> lock(sessionMutex_);
-        group = group_;
-    }
-    if (group != nullptr) {
-        for (const client::IncomingMessage& item : arrived) {
-            try {
-                group->onIncoming(item);
-                acknowledge(item);
-            } catch (const std::exception& error) {
-                log::warn("account {}: group: {}", id_, error.what());
-            }
+        if (session_ == nullptr) {
+            return;
         }
-        return true;
+        arrived = session_->sync(false);
     }
+    std::exception_ptr unacknowledged;
+    for (const client::IncomingMessage& item : arrived) {
+        try {
+            takeIncoming(item);
+        } catch (const client::StorageError&) {
+            throw;
+        } catch (const std::exception& error) {
+            log::warn("account {}: a letter that cannot be taken in is dropped: {}", id_, error.what());
+        }
+        try {
+            acknowledge(item);
+        } catch (const client::StorageError&) {
+            throw;
+        } catch (const std::exception&) {
+            unacknowledged = std::current_exception();
+        }
+    }
+    if (unacknowledged != nullptr) {
+        std::rethrow_exception(unacknowledged);
+    }
+}
 
+void Account::takeIncoming(const client::IncomingMessage& item)
+{
+    std::shared_ptr<GroupEngine> group;
     std::shared_ptr<SeederEngine> seeder;
     {
         const std::lock_guard<std::mutex> lock(sessionMutex_);
+        group = group_;
         seeder = seeder_;
     }
-    bool wrote = false;
-    for (const client::IncomingMessage& item : arrived) {
-        if (seeder != nullptr) {
-            try {
-                seeder->onIncoming(item);
-            } catch (const std::exception& error) {
-                log::warn("account {}: seeder: {}", id_, error.what());
-            }
-        }
-        try {
-            const std::lock_guard<std::mutex> lock(sessionMutex_);
-            if (transcript_ == nullptr) {
-                continue;
-            }
-            wrote = storeIncoming(item) || wrote;
-            if (!item.pendingId.empty()) {
-                session_->ackPending(item.pendingId);
-            }
-        } catch (const std::exception& error) {
-            log::warn("account {}: transcript: {}", id_, error.what());
-        }
+    if (group != nullptr) {
+        group->onIncoming(item);
+        const std::lock_guard<std::mutex> lock(sessionMutex_);
+        openSession().dropMedia(item.e2eId);
+        return;
     }
-
+    if (seeder != nullptr) {
+        seeder->onIncoming(item);
+    }
+    bool wrote = false;
+    {
+        const std::lock_guard<std::mutex> lock(sessionMutex_);
+        wrote = transcript_ != nullptr && storeIncoming(item);
+    }
     if (wrote) {
         wakeup_->wake();
     }
-    return true;
 }
 
 void Account::acknowledge(const client::IncomingMessage& item)
@@ -968,14 +990,12 @@ void Account::acknowledge(const client::IncomingMessage& item)
 
 void Account::registerAgain()
 {
-    try {
+    (void)attempt("registering again", [this]() {
         const std::lock_guard<std::mutex> lock(sessionMutex_);
         openSession().registerSelfHosted(mailbox_->get().destination(fingerprint()));
         log::info("account {}: registered again", id_);
         mailGate_.registered();
-    } catch (const std::exception& error) {
-        log::warn("account {}: registering again: {}", id_, error.what());
-    }
+    });
 }
 
 bool Account::storeIncoming(const client::IncomingMessage& item)
@@ -1080,13 +1100,11 @@ client::DeliveryWatch Account::statusWatch(const std::string& peer, const std::s
             ? std::string("delivered")
             : "failed: "
                 + (outcome.errorMessage.empty() ? outcome.errorCode : outcome.errorMessage);
-        try {
+        (void)attempt("a delivery status is not stored", [&]() {
             if (const std::shared_ptr<Transcript> held = transcript.lock()) {
                 held->setStatus(peer, messageId, status);
             }
-        } catch (const std::exception& error) {
-            log::warn("account {}: transcript: {}", id_, error.what());
-        }
+        });
         wakeup_->wake();
     };
     return watch;
@@ -1213,7 +1231,7 @@ FileCheck Account::download(
         out->finish();
         const client::TransferEvent done{messageId, peer, client::TransferState::eDone,
             carried->size(), carried->size(), {}, client::TransferStage::eNone};
-        transferHandler(transfers_, transcript_, wakeup_)(done);
+        transferHandler(transfers_, transcript_)(done);
         return FileCheck{true, 0, {}};
     }
     try {
@@ -1374,10 +1392,12 @@ std::string Account::addContact(
             log::info("account {}: contact request to {} not taken: {}", id_, log::redact(peer),
                 outcome.errorMessage.empty() ? outcome.errorCode : outcome.errorMessage);
         }
-        const std::lock_guard<std::mutex> lock(sessionMutex_);
-        if (session_ != nullptr) {
-            session_->settleContactRequest(peer, outcome);
-        }
+        (void)attempt("a contact request is not settled", [this, &peer, &outcome]() {
+            const std::lock_guard<std::mutex> lock(sessionMutex_);
+            if (session_ != nullptr) {
+                session_->settleContactRequest(peer, outcome);
+            }
+        });
     };
     const std::lock_guard<std::mutex> lock(sessionMutex_);
     return openSession().commitContactAdd(resolved, watch);
@@ -1738,6 +1758,10 @@ void Account::runAliasErrand(const client::Session::AliasErrandContext& context)
                     note = "The aliases are up to date";
                 }
             });
+        } catch (const client::StorageError& error) {
+            ok = false;
+            note = error.what();
+            storageFailed(note);
         } catch (const std::exception& error) {
             ok = false;
             note = error.what();
