@@ -34,12 +34,12 @@ daemon is built on lives in `common-cpp` and is shared with the desktop client
 
 The package is one static program, built against musl, and runs on any Linux on
 x86_64 or aarch64; it comes as deb and rpm with a systemd unit and as apk with an
-OpenRC script. `setup.sh` adds the signed Bazarish repository to apt, dnf, zypper
-or apk, whichever the system has, and installs the package; later upgrades come
-with the system's own:
+OpenRC script. The installer checks the signature of the release's `setup.sh`,
+which adds the signed Bazarish repository to apt, dnf, zypper or apk, whichever the
+system has, and installs the package; later upgrades come with the system's own:
 
 ```
-curl -fsSL https://bazarish.org/setup.sh | sudo sh -s bazarish-bot
+curl -fsSL https://bazarish.org/install-bot.sh | sudo bash
 ```
 
 The package owns the program and its init file and nothing else. On first install
