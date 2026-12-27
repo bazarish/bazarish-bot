@@ -1923,7 +1923,6 @@ void HttpFace::accountRoutes(http::Server& server, const Face face)
             return failure(401, "sign in first");
         }
         try {
-            closeApiFront(request.captures.at(0));
             runtime_.removeAccount(request.captures.at(0));
             return http::jsonResponse({{"ok", true}});
         } catch (const std::exception& error) {
@@ -1931,6 +1930,7 @@ void HttpFace::accountRoutes(http::Server& server, const Face face)
         }
     });
 
+            closeApiFront(request.captures.at(0));
     server.post(base + "/export", [forAccount](const http::Request& request) {
         return forAccount(request, [](Account& account, const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);

@@ -29,6 +29,12 @@ inline constexpr std::int64_t kSeederTickMs = 5 * 1000;
 inline constexpr std::int64_t kSeederRedialMs = 30 * 1000;
 inline constexpr std::int64_t kMaxSeedHoldDays = 3;
 inline constexpr std::int64_t kMaxSeedHoldMs = kMaxSeedHoldDays * kSecondsPerDay * kMillisPerSecond;
+inline constexpr char kSeederDirectory[] = ".seeder";
+inline constexpr std::uint64_t kDiskReserveGigabytes = 2;
+inline constexpr std::uint64_t kDiskReserve = kDiskReserveGigabytes * kBytesPerGigabyte;
+
+std::filesystem::path seederRoot(const std::filesystem::path& accountFile);
+std::uint64_t freeBytesAt(const std::filesystem::path& directory);
 
 struct SeederLink {
     std::function<void(const std::string& peer)> accept;
@@ -37,6 +43,7 @@ struct SeederLink {
     std::function<void(const std::string& peer, const std::string& infoHash)> askToSeed;
     std::function<std::shared_ptr<bazarish::i2p::TorrentHost>(const Bytes& keys)> openHost;
     std::function<void(const std::string& peer)> forget;
+    std::function<void(const std::string& reason)> storageFailed;
 };
 
 struct SeederUserView {
@@ -50,8 +57,10 @@ class SeederEngine {
 public:
     using Clock = std::function<std::int64_t()>;
 
-    SeederEngine(
-        const std::filesystem::path& accountFile, SeederLink link, Clock clock, std::uint64_t diskCap = kMaxSeederDisk);
+    using FreeBytes = std::function<std::uint64_t(const std::filesystem::path& directory)>;
+
+    SeederEngine(const std::filesystem::path& accountFile, SeederLink link, Clock clock,
+        std::uint64_t diskCap = kMaxSeederDisk, FreeBytes freeBytes = freeBytesAt);
     ~SeederEngine();
 
     SeederEngine(const SeederEngine&) = delete;
@@ -110,6 +119,9 @@ private:
     void dropFileLocked(const SeedFile& file, std::optional<client::SeedPhase> told);
     bool roomLocked(
         const SeederUser& user, std::uint64_t incomingBytes, std::uint64_t incomingFiles, std::int64_t nowMs) const;
+    std::vector<SeedFile> evictedLocked(const SeederUser& user, std::uint64_t incomingBytes,
+        std::uint64_t incomingFiles, std::int64_t nowMs) const;
+    bool diskTakesLocked(std::uint64_t incomingBytes, const std::vector<SeedFile>& evicted) const;
     void fitLocked(
         const SeederUser& user, std::uint64_t incomingBytes, std::uint64_t incomingFiles, std::int64_t nowMs);
     void limitUser(const std::string& fingerprint, const std::function<void(SeederUser&)>& change);
@@ -136,6 +148,7 @@ private:
     SeederLink link_;
     Clock clock_;
     const std::uint64_t diskCap_;
+    const FreeBytes freeBytes_;
 
     mutable std::mutex mutex_;
     std::map<FileKey, Hosted> hosts_;

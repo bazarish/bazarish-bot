@@ -118,6 +118,8 @@ try {
     const std::string groupId = bazarish::client::AccountManager(config.stateDir / "accounts")
                                     .create("Club", bazarish::AccountKind::eChat)
                                     .id;
+    const bazarish::client::AccountInfo seeds
+        = bazarish::client::AccountManager(config.stateDir / "accounts").create("Seeds", bazarish::AccountKind::eSeeder);
     const bazarish::Identity operatorKey = bazarish::Identity::generate();
     {
         bazarish::bot::Runtime runtime(config);
@@ -255,6 +257,20 @@ try {
         const nlohmann::json idle = nlohmann::json::parse(call(port, "GET", aliases, cookie).body);
         CHECK(idle.at("busy") == "");
         CHECK(!idle.contains("wallet"));
+
+        const std::string apiAddress = nlohmann::json::parse(
+            call(port, "POST", base + "/api-address", cookie).body).at("apiAddress").get<std::string>();
+        CHECK(call(port, "DELETE", base, cookie).status == kBadRequest);
+        CHECK(nlohmann::json::parse(call(port, "GET", base, cookie).body).at("apiAddress") == apiAddress);
+
+        runtime.settings().rememberAccount(
+            seeds.id, seeds.fingerprint, bazarish::bot::Settings::AccountKind::eSeeder);
+        const fs::path seeded = bazarish::bot::seederRoot(seeds.file) / "data";
+        fs::create_directories(seeded);
+        std::ofstream(seeded / "film.bin") << "seeded bytes";
+        CHECK(call(port, "DELETE", "/ui/accounts/" + seeds.id, cookie).status == kOk);
+        CHECK(!fs::exists(seeded.parent_path()));
+
         CHECK(call(port, "POST", "/ui/logout", cookie).status == kOk);
         CHECK(call(port, "GET", base + "/messages?peer=p", cookie).status == kUnauthorized);
 

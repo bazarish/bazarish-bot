@@ -173,6 +173,7 @@ void Runtime::removeAccount(const std::string& id)
     }
     removed->close();
     serverSide().forget(fingerprint);
+    fs::remove_all(seederRoot(removed->file()));
     manager_.remove(id);
     settings_.forgetAccount(id);
     log::info("account {} removed", id);

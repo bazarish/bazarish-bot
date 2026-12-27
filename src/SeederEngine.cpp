@@ -1,6 +1,7 @@
 // Bazarish project (c) 2026
 #include "SeederEngine.hpp"
 
+#include <KeyedDatabase.hpp>
 #include <MessageTypes.hpp>
 
 #include <bazarish/Clock.hpp>
@@ -13,12 +14,31 @@
 #include <chrono>
 #include <stdexcept>
 
+#include <sys/stat.h>
+
 namespace bazarish::bot {
 
 namespace fs = std::filesystem;
 namespace i2p = bazarish::i2p;
 
 namespace {
+
+// st_blocks counts in this unit whatever the file system's block is.
+constexpr std::uint64_t kStatBlockBytes = 512;
+
+std::uint64_t writtenBytes(const fs::path& directory)
+{
+    std::uint64_t written = 0;
+    std::error_code absent;
+    for (auto found = fs::recursive_directory_iterator(directory, absent);
+         !absent && found != fs::recursive_directory_iterator(); found.increment(absent)) {
+        struct stat file {};
+        if (::lstat(found->path().c_str(), &file) == 0 && S_ISREG(file.st_mode)) {
+            written += static_cast<std::uint64_t>(file.st_blocks) * kStatBlockBytes;
+        }
+    }
+    return written;
+}
 
 int percentOf(const i2p::TorrentState& state)
 {
@@ -67,12 +87,24 @@ client::SeedFileState fileState(
 
 }  // namespace
 
-SeederEngine::SeederEngine(const fs::path& accountFile, SeederLink link, Clock clock, const std::uint64_t diskCap)
-    : root_(accountFile.parent_path() / ".seeder" / accountFile.stem())
+fs::path seederRoot(const fs::path& accountFile)
+{
+    return accountFile.parent_path() / kSeederDirectory / accountFile.stem();
+}
+
+std::uint64_t freeBytesAt(const fs::path& directory)
+{
+    return fs::space(directory).available;
+}
+
+SeederEngine::SeederEngine(const fs::path& accountFile, SeederLink link, Clock clock, const std::uint64_t diskCap,
+    FreeBytes freeBytes)
+    : root_(seederRoot(accountFile))
     , store_(accountFile)
     , link_(std::move(link))
     , clock_(std::move(clock))
     , diskCap_(diskCap)
+    , freeBytes_(std::move(freeBytes))
 {
 }
 
@@ -137,6 +169,9 @@ void SeederEngine::loop()
         lock.unlock();
         try {
             tick();
+        } catch (const client::StorageError& error) {
+            link_.storageFailed(error.what());
+            return;
         } catch (const std::exception& error) {
             log::warn("seeder: {}", error.what());
         }
@@ -156,6 +191,8 @@ void SeederEngine::run(Actions& actions)
     for (const std::function<void()>& action : actions) {
         try {
             action();
+        } catch (const client::StorageError&) {
+            throw;
         } catch (const std::exception& error) {
             log::warn("seeder: {}", error.what());
         }
@@ -246,7 +283,8 @@ void SeederEngine::seedLocked(const SeederUser& user, const client::IncomingMess
     }
     const std::uint64_t charged = meta.length + request.torrentFile.size();
     const std::uint64_t usedByAll = store_.usedByAll();
-    if (!roomLocked(user, charged, 1, nowMs) || usedByAll > diskCap_ || charged > diskCap_ - usedByAll) {
+    if (!roomLocked(user, charged, 1, nowMs) || usedByAll > diskCap_ || charged > diskCap_ - usedByAll
+        || !diskTakesLocked(charged, evictedLocked(user, charged, 1, nowMs))) {
         newsLocked(user.fingerprint, {infoHash, client::SeedPhase::eNoRoom, 0, 0});
         return;
     }
@@ -277,9 +315,20 @@ bool SeederEngine::roomLocked(const SeederUser& user, const std::uint64_t incomi
     return heldBytes + incomingBytes <= user.quota && heldFiles + incomingFiles <= user.fileLimit;
 }
 
-void SeederEngine::fitLocked(const SeederUser& user, const std::uint64_t incomingBytes,
-    const std::uint64_t incomingFiles, const std::int64_t nowMs)
+bool SeederEngine::diskTakesLocked(
+    const std::uint64_t incomingBytes, const std::vector<SeedFile>& evicted) const
 {
+    std::uint64_t available = freeBytes_(root_.parent_path().parent_path()) + writtenBytes(root_);
+    for (const SeedFile& file : evicted) {
+        available += file.quotaBytes;
+    }
+    return available >= store_.usedByAll() + incomingBytes + kDiskReserve;
+}
+
+std::vector<SeedFile> SeederEngine::evictedLocked(const SeederUser& user, const std::uint64_t incomingBytes,
+    const std::uint64_t incomingFiles, const std::int64_t nowMs) const
+{
+    std::vector<SeedFile> evicted;
     const std::vector<SeedFile> held = store_.files(user.fingerprint);
     std::uint64_t used = store_.used(user.fingerprint);
     std::uint64_t count = held.size();
@@ -290,9 +339,18 @@ void SeederEngine::fitLocked(const SeederUser& user, const std::uint64_t incomin
         if (heldUntilLater(leastWanted, nowMs)) {
             continue;
         }
-        dropFileLocked(leastWanted, client::SeedPhase::eEvicted);
+        evicted.push_back(leastWanted);
         used -= leastWanted.quotaBytes;
         --count;
+    }
+    return evicted;
+}
+
+void SeederEngine::fitLocked(const SeederUser& user, const std::uint64_t incomingBytes,
+    const std::uint64_t incomingFiles, const std::int64_t nowMs)
+{
+    for (const SeedFile& leastWanted : evictedLocked(user, incomingBytes, incomingFiles, nowMs)) {
+        dropFileLocked(leastWanted, client::SeedPhase::eEvicted);
     }
 }
 
@@ -397,6 +455,8 @@ SeederEngine::Plan SeederEngine::planLocked(const std::int64_t nowMs)
     for (const SeederUser& user : users) {
         try {
             expireLocked(user, nowMs);
+        } catch (const client::StorageError&) {
+            throw;
         } catch (const std::exception& error) {
             log::warn("seeder: the timer of {} waits: {}", log::redact(user.fingerprint), error.what());
         }
@@ -426,6 +486,8 @@ SeederEngine::Plan SeederEngine::planLocked(const std::int64_t nowMs)
                 }
             }
             plan.served.push_back(std::move(served));
+        } catch (const client::StorageError&) {
+            throw;
         } catch (const std::exception& error) {
             log::warn("seeder: the files of {} wait: {}", log::redact(user.fingerprint), error.what());
         }
@@ -514,7 +576,8 @@ std::optional<SeederEngine::Polled> SeederEngine::serve(const Served& served)
                 add.infoHash = i2p::torrentHashFromText(infoHash);
                 add.dataDir = dataDir(fingerprint) / infoHash;
                 add.peers = wanted.peers;
-                add.have = wanted.have;
+                // Pieces named without their data on disk would be served as zeros.
+                add.have = fs::exists(add.dataDir) ? wanted.have : Bytes();
                 fs::create_directories(add.dataDir);
                 const std::shared_ptr<i2p::TorrentHost> host = link_.openHost(wanted.keys);
                 try {
@@ -642,6 +705,8 @@ void SeederEngine::tick()
         for (const Polled& one : polled) {
             try {
                 applyLocked(one, nowMs, actions);
+            } catch (const client::StorageError&) {
+                throw;
             } catch (const std::exception& error) {
                 log::warn("seeder: the state of {} is not read: {}", log::redact(one.fingerprint), error.what());
             }
@@ -649,6 +714,8 @@ void SeederEngine::tick()
         for (const SeederUser& user : store_.users()) {
             try {
                 flushLocked(user.fingerprint, actions);
+            } catch (const client::StorageError&) {
+                throw;
             } catch (const std::exception& error) {
                 log::warn("seeder: no state for {}: {}", log::redact(user.fingerprint), error.what());
             }

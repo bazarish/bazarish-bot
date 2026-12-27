@@ -43,7 +43,9 @@ refused, a client's `user` account among them.
   of that user's own, made when the user first writes, so the files of different
   users are not linked by address (`docs-main`, `Seeder.md`). The files lie under
   `.seeder/<account>/` beside the account database, at most 100 GiB of them per
-  seeder account, whatever each user's quota.
+  seeder account, whatever each user's quota. A file is taken only when the disk
+  holds it, the rest of the files still being fetched and 2 GiB more; otherwise
+  the user is told there is no room. Removing the account removes the files.
 
 Contact requests leave from an address of their own in every kind. The shared
 address lives by the same rule as any other: an hour at most, and closed after

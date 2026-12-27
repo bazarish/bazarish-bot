@@ -11,11 +11,13 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <map>
 #include <memory>
@@ -46,6 +48,7 @@ constexpr std::int64_t kLongHoldDays = 10;
 constexpr std::int64_t kLongHoldMs = kLongHoldDays * kSecondsPerDay * kMillisPerSecond;
 constexpr std::uint64_t kTwoFiles = 2;
 constexpr int kHalfPercent = 50;
+constexpr std::chrono::seconds kFailurePatience{30};
 constexpr int kTwoPeers = 2;
 // A bitfield byte: the first and third pieces in.
 constexpr unsigned char kHeldPieces = 0xA0;
@@ -876,6 +879,89 @@ void checkHoldStore(const fs::path& dir)
     CHECK(client::seedPhaseFromName("no-room") == client::SeedPhase::eNoRoom);
 }
 
+void checkFreeDisk(const fs::path& dir)
+{
+    std::int64_t now = 1000;
+    Fake fake;
+    const std::string ann = Identity::generate().fingerprint();
+    const Torrent first = torrentOf(dir, "disk-1.bin", 'x');
+    const Torrent second = torrentOf(dir, "disk-2.bin", 'y');
+    const Torrent third = torrentOf(dir, "disk-3.bin", 'z');
+    std::uint64_t freeBytes = kDiskReserve + first.charged;
+    SeederEngine engine(dir / "disk.db", linkFor(fake), [&now]() { return now; }, kMaxSeederDisk,
+        [&freeBytes](const fs::path&) { return freeBytes; });
+    engine.setConfig(SeederConfig{true, kRoomyQuota, kManyFiles});
+    const auto answerTo = [&](const Torrent& torrent) {
+        now += kSecondMs;
+        fake.take(ann);
+        engine.onIncoming(from(ann, client::kTypeSeederAck));
+        engine.onIncoming(seedOf(ann, torrent));
+        return fileIn(fake.take(ann).back(), torrent.infoHash)->phase;
+    };
+    CHECK(answerTo(first) == client::SeedPhase::eConnecting);
+    CHECK(answerTo(second) == client::SeedPhase::eNoRoom);
+    CHECK(filesOf(engine, ann) == 1);
+
+    freeBytes += second.charged;
+    CHECK(answerTo(second) == client::SeedPhase::eConnecting);
+
+    const fs::path data = dir / ".seeder" / "disk" / ann / "data" / first.infoHash;
+    fs::create_directories(data);
+    std::ofstream(data / "disk-1.bin") << std::string(first.charged, 'x');
+    CHECK(answerTo(third) == client::SeedPhase::eConnecting);
+
+    freeBytes = 0;
+    engine.setFileLimit(ann, kThreeFiles);
+    const Torrent fourth = torrentOf(dir, "disk-4.bin", 'w');
+    CHECK(answerTo(fourth) == client::SeedPhase::eNoRoom);
+    CHECK(filesOf(engine, ann) == kThreeFiles);
+}
+
+void checkLostData(const fs::path& dir)
+{
+    const std::int64_t now = 1000;
+    const std::string cid = Identity::generate().fingerprint();
+    const Torrent file = torrentOf(dir, "lost.bin", 'q');
+    {
+        Fake fake;
+        SeederEngine engine(dir / "lost.db", linkFor(fake), [&now]() { return now; });
+        engine.setConfig(SeederConfig{true, kQuota});
+        engine.onIncoming(seedOf(cid, file));
+        engine.tick();
+        fake.hostOf(file.infoHash).state(file.infoHash).have = Bytes{kHeldPieces};
+        engine.tick();
+    }
+    fs::remove_all(seederRoot(dir / "lost.db"));
+    Fake fake;
+    SeederEngine engine(dir / "lost.db", linkFor(fake), [&now]() { return now; });
+    engine.tick();
+    CHECK(fake.hostOf(file.infoHash).haves.at(file.infoHash).empty());
+}
+
+void checkStorageFailure(const fs::path& dir)
+{
+    const fs::path file = dir / "denied.db";
+    Fake fake;
+    SeederLink link = linkFor(fake);
+    std::promise<std::string> failure;
+    link.storageFailed = [&failure](const std::string& reason) { failure.set_value(reason); };
+    std::int64_t now = 1000;
+    SeederEngine engine(file, std::move(link), [&now]() { return now; });
+    engine.setConfig(SeederConfig{true, kQuota});
+    const std::string ann = Identity::generate().fingerprint();
+    client::IncomingMessage timer = from(ann, client::kTypeChatTimer);
+    timer.timerSeconds = kTimerSeconds;
+    engine.onIncoming(timer);
+    engine.onIncoming(seedOf(ann, torrentOf(dir, "denied.bin", 'd')));
+    openDatabase(file, "trigger")
+        .run("CREATE TRIGGER deny BEFORE DELETE ON seeder_files BEGIN SELECT RAISE(ABORT, 'the disk is full'); END");
+    now += kTimerSeconds * kMillisPerSecond;
+    engine.start();
+    std::future<std::string> told = failure.get_future();
+    CHECK(told.wait_for(kFailurePatience) == std::future_status::ready);
+    engine.stop();
+}
+
 }  // namespace
 
 int main()
@@ -893,6 +979,9 @@ try {
     checkHolds(dir);
     checkDiskCap(dir);
     checkHoldStore(dir);
+    checkFreeDisk(dir);
+    checkLostData(dir);
+    checkStorageFailure(dir);
     return 0;
 } catch (...) {
     return testutil::failed();
