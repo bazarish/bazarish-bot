@@ -124,6 +124,9 @@ private:
         std::int64_t at, const std::string& type = {}, const std::string& author = {},
         bool fromHost = false);
     bool noted(const std::string& peer, const std::string& messageId) const;
+    void forgetTextLocked(const std::string& peer, const std::string& messageId);
+    void forgetGoneTextsLocked(const std::string& peer = {});
+    void forgetOldEventsLocked(std::int64_t now);
     Line lineOf(const client::StoredMessage& row) const;
     void require(bool done) const;
 

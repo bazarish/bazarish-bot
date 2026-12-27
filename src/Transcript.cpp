@@ -1,6 +1,7 @@
 // Bazarish project (c) 2026
 #include "Transcript.hpp"
 
+#include <KeyedDatabase.hpp>
 #include <MessageTypes.hpp>
 #include <bazarish/Clock.hpp>
 #include <bazarish/JsonRead.hpp>
@@ -197,6 +198,7 @@ public:
     }
     void rowRemoved(const std::string& peer, std::int64_t, const std::string& e2eId) override
     {
+        owner_.forgetTextLocked(peer, e2eId);
         (void)owner_.noteLocked("delete", peer, e2eId, {}, actor(), 0);
         taken_.wrote = true;
     }
@@ -216,6 +218,7 @@ public:
     }
     void peerReset(const std::string& peer) override
     {
+        owner_.forgetGoneTextsLocked(peer);
         (void)owner_.noteLocked("chat-cleared", peer, {}, {}, {}, 0);
         taken_.wrote = true;
     }
@@ -244,7 +247,7 @@ Transcript::Taken Transcript::takeIn(const client::IncomingMessage& message)
 void Transcript::require(const bool done) const
 {
     if (!done) {
-        throw std::runtime_error("transcript: " + store_.lastError());
+        throw client::StorageError("transcript: " + store_.lastError());
     }
 }
 
@@ -317,6 +320,7 @@ bool Transcript::sweepExpired(const std::int64_t nowMs)
     for (const auto& [peer, id] : store_.expiredBy(nowMs)) {
         const std::string messageId = store_.messageById(id).e2eId;
         require(store_.removeById(id));
+        forgetTextLocked(peer, messageId);
         (void)noteLocked("delete", peer, messageId, {}, {}, 0);
         swept = true;
     }
@@ -373,12 +377,34 @@ std::int64_t Transcript::noteLocked(const std::string& kind, const std::string& 
     (void)insert.step();
     const std::int64_t id = ledger_.lastInsertId();
     if (!keepsHistory_) {
-        Statement forget(ledger_, "DELETE FROM events WHERE noted < ? AND id < ?");
-        forget.bind(1, now - kFeedKeptMs);
-        forget.bind(2, id);
-        (void)forget.step();
+        forgetOldEventsLocked(now);
     }
     return id;
+}
+
+void Transcript::forgetOldEventsLocked(const std::int64_t now)
+{
+    Statement forget(ledger_, "DELETE FROM events WHERE noted < ? AND id < (SELECT MAX(id) FROM events)");
+    forget.bind(1, now - kFeedKeptMs);
+    (void)forget.step();
+}
+
+void Transcript::forgetTextLocked(const std::string& peer, const std::string& messageId)
+{
+    Statement forget(ledger_, "UPDATE events SET text = '' WHERE peer = ? AND messageId = ?"
+                              " AND kind IN ('message', 'edit')");
+    forget.bind(1, peer);
+    forget.bind(2, messageId);
+    (void)forget.step();
+}
+
+void Transcript::forgetGoneTextsLocked(const std::string& peer)
+{
+    Statement forget(ledger_, "UPDATE events SET text = '' WHERE kind IN ('message', 'edit') AND text <> ''"
+                              " AND (?1 = '' OR peer = ?1) AND NOT EXISTS (SELECT 1 FROM messages"
+                              " WHERE messages.peer = events.peer AND messages.e2eId = events.messageId)");
+    forget.bind(1, peer);
+    (void)forget.step();
 }
 
 bool Transcript::noted(const std::string& peer, const std::string& messageId) const
@@ -394,6 +420,9 @@ void Transcript::setKeepsHistory(const bool keeps)
 {
     const std::lock_guard<std::mutex> lock(mutex_);
     keepsHistory_ = keeps;
+    if (!keeps) {
+        forgetOldEventsLocked(nowMillis());
+    }
 }
 
 Transcript::Placement Transcript::placeOutgoing(
@@ -443,6 +472,7 @@ bool Transcript::applyDelete(
         return false;
     }
     require(store_.removeById(id));
+    forgetTextLocked(peer, messageId);
     (void)noteLocked("delete", peer, messageId, {}, outgoing ? "" : peer, 0);
     return true;
 }
@@ -469,19 +499,28 @@ void Transcript::clearPeer(const std::string& peer)
 {
     const std::lock_guard<std::mutex> lock(mutex_);
     require(store_.clearPeer(peer));
+    forgetGoneTextsLocked(peer);
     (void)noteLocked("chat-cleared", peer, {}, {}, {}, 0);
 }
 
 std::int64_t Transcript::trimChat(const std::string& peer, const int keep)
 {
     const std::lock_guard<std::mutex> lock(mutex_);
-    return store_.pruneToLatest(peer, keep);
+    const std::int64_t removed = store_.pruneToLatest(peer, keep);
+    if (keepsHistory_) {
+        forgetGoneTextsLocked(peer);
+    }
+    return removed;
 }
 
 std::int64_t Transcript::trimEveryChat(const int keep)
 {
     const std::lock_guard<std::mutex> lock(mutex_);
-    return store_.pruneEveryChatToLatest(keep);
+    const std::int64_t removed = store_.pruneEveryChatToLatest(keep);
+    if (keepsHistory_) {
+        forgetGoneTextsLocked();
+    }
+    return removed;
 }
 
 void Transcript::setStatus(

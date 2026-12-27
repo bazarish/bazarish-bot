@@ -1,4 +1,5 @@
 // Bazarish project (c) 2026
+#include "Database.hpp"
 #include "Transcript.hpp"
 #include "TestUtil.hpp"
 
@@ -367,6 +368,72 @@ try {
 
         CHECK(transcript.trimEveryChat(0) == 2 * kKeptEverywhere);
         CHECK(transcript.latestPerPeer().empty());
+    }
+
+    {
+        constexpr std::int64_t kSecond = 1;
+        constexpr std::int64_t kLongAfterMs = 1000 * 1000;
+        Transcript transcript(dir / "feed.db", self, true);
+        const auto textsOf = [&transcript](const std::string& peer) {
+            std::string texts;
+            for (const Event& event : transcript.since(0)) {
+                if (event.peer == peer && (event.kind == "message" || event.kind == "edit")) {
+                    texts += event.text + "|";
+                }
+            }
+            return texts;
+        };
+        const auto letter = [](const std::string& type, const std::string& id, const std::string& ref) {
+            bazarish::client::IncomingMessage message;
+            message.contentType = type;
+            message.fromFingerprint = "ida";
+            message.e2eId = id;
+            message.refId = ref;
+            message.text = id;
+            return message;
+        };
+        (void)transcript.takeIn(letter(bazarish::client::kTypeText, "x1", {}));
+        (void)transcript.takeIn(letter(bazarish::client::kTypeText, "x2", {}));
+        (void)transcript.takeIn(letter(bazarish::client::kTypeEdit, "x3", "x1"));
+        CHECK(textsOf("ida") == "x1|x2|x3|");
+        (void)transcript.takeIn(letter(bazarish::client::kTypeDelete, "x4", "x1"));
+        CHECK(textsOf("ida") == "|x2||");
+        (void)transcript.takeIn(letter(bazarish::client::kTypeChatClear, "x5", {}));
+        CHECK(textsOf("ida") == "|||");
+
+        CHECK(transcript.append(lineFor("jan", "y1", "y1", true, 1)) != 0);
+        CHECK(transcript.append(lineFor("jan", "y2", "y2", true, 2)) != 0);
+        CHECK(transcript.append(lineFor("jan", "y3", "y3", true, 3)) != 0);
+        CHECK(transcript.append(lineFor("kay", "z1", "z1", true, 1)) != 0);
+        CHECK(transcript.applyDelete("jan", "y1", true));
+        CHECK(textsOf("jan") == "|y2|y3|");
+        CHECK(transcript.trimChat("jan", 1) == 1);
+        CHECK(textsOf("jan") == "||y3|");
+        transcript.clearPeer("jan");
+        CHECK(textsOf("jan") == "|||");
+        CHECK(textsOf("kay") == "z1|");
+        CHECK(transcript.trimEveryChat(0) > 0);
+        CHECK(textsOf("kay") == "|");
+
+        transcript.setTimer("lea", kSecond);
+        CHECK(transcript.append(lineFor("lea", "short lived", "t1", true, 1)) != 0);
+        CHECK(textsOf("lea") == "short lived|");
+        CHECK(transcript.sweepExpired(kLongAfterMs));
+        CHECK(textsOf("lea") == "|");
+    }
+
+    {
+        const fs::path broken = dir / "broken.db";
+        Transcript transcript(broken, self, true);
+        bazarish::bot::openDatabase(broken, "trigger")
+            .run("CREATE TRIGGER deny BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'the disk is full'); END");
+        bool told = false;
+        try {
+            (void)transcript.append(lineFor("mia", "lost", "m1", true, 1));
+        } catch (const bazarish::client::StorageError&) {
+            told = true;
+        }
+        CHECK(told);
     }
 
     std::fprintf(stderr, "TestTranscript passed\n");

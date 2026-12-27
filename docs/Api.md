@@ -561,7 +561,8 @@ Either side's change arrives as an event of kind `timer`, with the new value in
 A message this account sends is deleted that many seconds after it was sent; a
 message from the peer, that many seconds after `POST /v1/receipts` marks it read.
 The account's upkeep removes them (`Design.md`, The API), and each deleted
-message is an event of kind `delete` with its `messageId`. The timer deletes only here: the peer's copy follows
+message is an event of kind `delete` with its `messageId`. The events that carried
+the message stay under their ids with an empty text, as after any deletion. The timer deletes only here: the peer's copy follows
 the peer's own timer.
 
 ## An account without history
@@ -598,7 +599,7 @@ and ids alone.
 lines of that conversation and deletes the older ones with their pictures,
 voice notes and reactions; `{"keep": 0}` deletes them all. `POST /v1/storage/trim`
 does the same in every conversation. Both delete here only, the peer's copy
-stays, and no event is written. `keep` is a whole number from 0 to 2147483647.
+stays, and no event is written; the events of the deleted lines lose their text. `keep` is a whole number from 0 to 2147483647.
 The answer counts the lines deleted:
 
 ```json

@@ -284,7 +284,9 @@ Switching it off deletes what is already stored and needs no restart. A line the
 lives only until its event is in the feed, together with its picture or voice
 note, and a group's log keeps only the buffer its members still need
 (`Design.md`, The group host). The feed is kept for a day, and a message that
-arrives twice is recognised by it. A deleted row leaves free pages
+arrives twice is recognised by it. With history on the feed keeps every event,
+and an event loses its text together with the message: when either side deletes
+it, when the auto-delete timer or a trim takes it, when the chat is cleared. A deleted row leaves free pages
 behind; compacting the database hands them back to the disk through SQLite's
 incremental vacuum (`client-qt/docs/AccountStorage.md`, Compacting).
 
