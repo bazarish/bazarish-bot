@@ -28,8 +28,7 @@ cp -r web/. "$kStage/payload/usr/libexec/$kPackage/web/"
 ln -s "../libexec/$kPackage/bazarish-bot" "$kStage/payload/usr/bin/bazarish-bot"
 install -D -m 0644 config.example.json "$kStage/payload/usr/share/$kPackage/bot.json"
 install -D -m 0644 README.md "$kStage/payload/usr/share/doc/$kPackage/README.md"
-install -D -m 0644 LICENSE "$kStage/payload/usr/share/doc/$kPackage/LICENSE"
-install -D -m 0644 packaging/THIRD-PARTY-NOTICES.txt "$kStage/payload/usr/share/doc/$kPackage/THIRD-PARTY-NOTICES.txt"
+licensesInto "$kStage" "$kPackage" packaging/THIRD-PARTY-NOTICES
 install -D -m 0644 packaging/bazarish-bot.service "$kStage/systemd/bazarish-bot.service"
 mkdir -p "$kStage/openrc"
 openRcScript "$kStage/openrc/bazarish-bot" "Bazarish bot" "$kProgram" bot.json bazarish-bot ":" \
