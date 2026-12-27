@@ -16,6 +16,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
+#include <future>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -507,6 +509,249 @@ void checkPostRate(const fs::path& dir)
     engine.onIncoming(textFrom(ann, "post", "rate-later"));
     CHECK(fake.take("tell", ann).empty());
     CHECK(postsBy(ann) == kMaxPostsPerWindow + 1);
+}
+
+MemberState stateOf(const GroupEngine& engine, const std::string& peer)
+{
+    for (const Member& held : engine.members()) {
+        if (held.fingerprint == peer) {
+            return held.state;
+        }
+    }
+    throw std::runtime_error("no such member");
+}
+
+std::vector<std::string> relayedTo(Fake& fake, const std::string& peer)
+{
+    std::vector<std::string> ids;
+    for (const Sent& sent : fake.take("relay", peer)) {
+        ids.push_back(sent.id);
+    }
+    return ids;
+}
+
+client::IncomingMessage about(const std::string& from, const std::string& type, const std::string& ref,
+    const std::string& text)
+{
+    client::IncomingMessage message = incoming(from, type);
+    message.refId = ref;
+    message.text = text;
+    return message;
+}
+
+void checkRateLimitedMember(const fs::path& dir)
+{
+    std::int64_t now = 1000;
+    Fake fake;
+    GroupEngine engine(dir / "limited.db", linkFor(fake), [&now]() { return now; });
+    const std::string ann = "fp-ann";
+    fake.refuse[ann] = "CONTACT_RATE_LIMITED";
+    join(engine, fake, ann, "Ann");
+    engine.hostPost("h1", "said while the server takes no more");
+    pump(engine);
+    CHECK(relayedTo(fake, ann) == std::vector<std::string>{"h1"});
+    CHECK(fake.take("members", ann).size() == 1);
+
+    fake.refuse.clear();
+    now += kRateLimitPauseMs - 1;
+    pump(engine);
+    CHECK(relayedTo(fake, ann).empty());
+    now += 1;
+    pump(engine);
+    CHECK(relayedTo(fake, ann) == std::vector<std::string>{"h1"});
+    CHECK(fake.take("members", ann).size() == 1);
+    CHECK(stateOf(engine, ann) == MemberState::eMember);
+}
+
+void checkFullMailboxEnds(const fs::path& dir)
+{
+    std::int64_t now = 1000;
+    Fake fake;
+    fake.mediaBytes = Bytes{1, 2, 3};
+    const fs::path file = dir / "full.db";
+    GroupEngine engine(file, linkFor(fake), [&now]() { return now; });
+    engine.setConfig([&engine]() {
+        GroupConfig config = engine.config();
+        config.historySize = 0;
+        return config;
+    }());
+    const std::string ann = "fp-ann";
+    const std::string bea = "fp-bea";
+    join(engine, fake, ann, "Ann");
+    join(engine, fake, bea, "Bea");
+    pump(engine);
+    fake.refuse[bea] = "STORAGE_FULL";
+    client::IncomingMessage picture = incoming(ann, "image");
+    picture.e2eId = "pic";
+    engine.onIncoming(picture);
+    pump(engine);
+
+    now += kDeadAfterMs - 1;
+    engine.onIncoming(about(bea, "receipt", {}, {}));
+    pump(engine);
+    now += kDeadAfterMs - 1;
+    pump(engine);
+    CHECK(stateOf(engine, bea) == MemberState::eMember);
+    engine.dropSpent();
+    CHECK(!engine.posts(1).front().media.empty());
+
+    now += 1;
+    pump(engine);
+    CHECK(stateOf(engine, bea) == MemberState::eLeft);
+    engine.dropSpent();
+    CHECK(engine.posts(1).front().media.empty());
+
+    fake.refuse.clear();
+    engine.onIncoming(textFrom(bea, "back", "bea-back"));
+    CHECK(stateOf(engine, bea) == MemberState::eMember);
+    fake.refuse[bea] = "STORAGE_FULL";
+    engine.hostPost("h-after", "a post for a mailbox that is full again");
+    pump(engine);
+    pump(engine);
+    CHECK(stateOf(engine, bea) == MemberState::eMember);
+}
+
+void checkActionRate(const fs::path& dir)
+{
+    std::int64_t now = 1000;
+    Fake fake;
+    GroupEngine engine(dir / "actions.db", linkFor(fake), [&now]() { return now; });
+    const std::string ann = "fp-ann";
+    join(engine, fake, ann, "Ann");
+    engine.onIncoming(textFrom(ann, "first", "busy"));
+    pump(engine);
+    fake.forget();
+
+    std::string last;
+    for (std::size_t taken = 1; taken < kMaxPostsPerWindow; ++taken) {
+        last = "edit " + std::to_string(taken);
+        engine.onIncoming(about(ann, "edit", "busy", last));
+    }
+    CHECK(fake.take("tell", ann).empty());
+    engine.onIncoming(about(ann, "edit", "busy", "one too many"));
+    engine.onIncoming(about(ann, "reaction", "busy", "x"));
+    engine.onIncoming(commandFrom(ann, "contactable", "off"));
+    CHECK(engine.posts(1).front().text == last);
+    CHECK(engine.reactionCounts("busy").empty());
+    CHECK(engine.members().front().contactable);
+    CHECK(fake.take("tell", ann).size() == 1);
+
+    engine.onIncoming(about(ann, "delete", "busy", {}));
+    CHECK(engine.posts(1).front().deleted);
+}
+
+void checkErasedPost(const fs::path& dir)
+{
+    std::int64_t now = 1000;
+    Fake fake;
+    fake.mediaBytes = Bytes{1, 2, 3};
+    const fs::path file = dir / "erased.db";
+    GroupEngine engine(file, linkFor(fake), [&now]() { return now; });
+    const std::string ann = "fp-ann";
+    const std::string bea = "fp-bea";
+    join(engine, fake, ann, "Ann");
+    join(engine, fake, bea, "Bea");
+    client::IncomingMessage picture = incoming(ann, "image");
+    picture.e2eId = "pic";
+    picture.text = "a caption";
+    picture.attachmentName = "me.jpg";
+    picture.attachmentMime = "image/jpeg";
+    engine.onIncoming(picture);
+    pump(engine);
+    engine.onIncoming(about(ann, "delete", "pic", {}));
+    pump(engine);
+    CHECK(fake.take("delete", bea).size() == 1);
+    const Post erased = engine.posts(1).front();
+    CHECK(erased.deleted && erased.text.empty() && erased.media.empty() && erased.mediaName.empty()
+        && erased.mime.empty());
+    engine.onIncoming(picture);
+    CHECK(engine.posts(1).front().text.empty());
+}
+
+void checkPostsAreFoundBySeq(const fs::path& dir)
+{
+    const fs::path file = dir / "plan.db";
+    const GroupStore store(file);
+    const Database database = openDatabase(file, "plan");
+    const auto planOf = [&database](const std::string& sql) {
+        Statement plan(database, "EXPLAIN QUERY PLAN " + sql);
+        CHECK(plan.step());
+        return plan.text(3);
+    };
+    for (const char* const sql :
+        {"SELECT id FROM hosted_posts WHERE deleted = 0 AND seq < 5 ORDER BY seq DESC LIMIT 1",
+            "SELECT COUNT(*) FROM hosted_posts WHERE deleted = 0 AND seq > 1 AND seq <= 5 AND author <> 'a'",
+            "SELECT seq FROM hosted_posts WHERE deleted = 0 ORDER BY seq DESC LIMIT 1 OFFSET 3"}) {
+        CHECK(planOf(sql).find("hosted_posts_seq") != std::string::npos);
+    }
+    CHECK(planOf("UPDATE hosted_posts SET media = NULL WHERE seq <= 5 AND media IS NOT NULL")
+              .find("hosted_posts_media")
+        != std::string::npos);
+}
+
+std::string firstStorageFailure(const fs::path& file, const std::string& trigger,
+    const std::function<void(GroupEngine&)>& work, const std::function<void(Fake&)>& prepare = {})
+{
+    Fake fake;
+    GroupLink link = linkFor(fake);
+    std::promise<std::string> failure;
+    std::once_flag once;
+    link.storageFailed = [&failure, &once](const std::string& reason) {
+        std::call_once(once, [&failure, &reason]() { failure.set_value(reason); });
+    };
+    std::atomic<std::int64_t> now{1000};
+    GroupEngine engine(file, std::move(link), [&now]() { return now.load(); });
+    join(engine, fake, "fp-ann", "Ann");
+    if (prepare) {
+        prepare(fake);
+    }
+    openDatabase(file, "trigger").run(trigger);
+    now += kSweepMs;
+    work(engine);
+    std::future<std::string> told = failure.get_future();
+    CHECK(told.wait_for(kRelayWait) == std::future_status::ready);
+    engine.stop();
+    return told.get();
+}
+
+void checkStorageFailure(const fs::path& dir)
+{
+    const std::string full = " BEGIN SELECT RAISE(ABORT, 'the disk is full'); END";
+    const std::string onSweep = firstStorageFailure(dir / "sweep.db",
+        "CREATE TRIGGER deny BEFORE DELETE ON hosted_log" + full, [](GroupEngine& engine) {
+            engine.setKeepsHistory(false);
+            GroupConfig config = engine.config();
+            config.historySize = 0;
+            engine.setConfig(config);
+            for (std::int64_t post = 0; post <= kLeastPostsKept; ++post) {
+                engine.hostPost("h" + std::to_string(post), "kept");
+            }
+            pump(engine);
+            engine.start();
+        });
+    CHECK(onSweep.find("group store") != std::string::npos);
+    const std::string onOutcome = firstStorageFailure(dir / "outcome.db",
+        "CREATE TRIGGER deny BEFORE INSERT ON hosted_members" + full,
+        [](GroupEngine& engine) { engine.start(); });
+    CHECK(onOutcome.find("group store") != std::string::npos);
+    const std::string onPhase = firstStorageFailure(
+        dir / "phase.db", "CREATE TRIGGER deny BEFORE INSERT ON hosted_offline" + full,
+        [](GroupEngine& engine) { engine.start(); }, [](Fake& fake) { fake.away.insert("fp-ann"); });
+    CHECK(onPhase.find("group store") != std::string::npos);
+}
+
+void checkGarbledDecision(const fs::path& dir)
+{
+    std::int64_t now = 1000;
+    Fake fake;
+    GroupEngine engine(dir / "garbled.db", linkFor(fake), [&now]() { return now; });
+    join(engine, fake, "fp-ann", "Ann");
+    engine.setAdmin("fp-ann", true);
+    for (const std::string data : {"approve:abc", "approve:", "decline:99999999999999999999", "approve:1x"}) {
+        client::IncomingMessage callback = incoming("fp-ann", "bot.callback");
+        callback.callbackData = data;
+        engine.onIncoming(callback);
+    }
 }
 
 }  // namespace
@@ -1443,6 +1688,13 @@ try {
     checkListInParts(dir);
     checkFileOffers(dir);
     checkPostRate(dir);
+    checkRateLimitedMember(dir);
+    checkFullMailboxEnds(dir);
+    checkActionRate(dir);
+    checkErasedPost(dir);
+    checkPostsAreFoundBySeq(dir);
+    checkStorageFailure(dir);
+    checkGarbledDecision(dir);
     std::printf("TestGroupEngine passed\n");
     return 0;
 } catch (...) {

@@ -2,6 +2,7 @@
 #include "GroupEngine.hpp"
 
 
+#include <KeyedDatabase.hpp>
 #include <MessageTypes.hpp>
 #include <Seeder.hpp>
 #include <TorrentShelf.hpp>
@@ -11,6 +12,7 @@
 #include <bazarish/Log.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <limits>
 #include <stdexcept>
@@ -26,6 +28,7 @@ constexpr std::int64_t kLogBatch = 64;
 constexpr std::size_t kMaxUtf8Bytes = 4;
 constexpr const char* kDeliveryRejected = "DELIVERY_REJECTED";
 constexpr const char* kStorageFull = "STORAGE_FULL";
+constexpr const char* kRateLimited = "CONTACT_RATE_LIMITED";
 constexpr const char* kApprove = "approve:";
 constexpr const char* kDecline = "decline:";
 constexpr const char* kSettingsCommand = "settings";
@@ -59,6 +62,16 @@ std::pair<std::string, std::string> splitCommand(const std::string& line)
         return {line, {}};
     }
     return {line.substr(0, space), line.substr(space + 1)};
+}
+
+std::optional<std::int64_t> requestNumber(const std::string_view text)
+{
+    std::int64_t number = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+    if (error != std::errc() || end != text.data() + text.size()) {
+        return std::nullopt;
+    }
+    return number;
 }
 
 void forgetProgress(Member& member)
@@ -98,7 +111,7 @@ void GroupEngine::start()
 {
     const std::lock_guard<std::mutex> lock(mutex_);
     stopping_ = false;
-    pump_ = std::thread([this]() { loop(); });
+    pump_ = std::thread([this]() { untilStorageFails([this]() { loop(); }); });
 }
 
 void GroupEngine::stop()
@@ -122,10 +135,24 @@ void GroupEngine::nudge()
     wake_.notify_all();
 }
 
+void GroupEngine::untilStorageFails(const std::function<void()>& work)
+{
+    try {
+        work();
+    } catch (const client::StorageError& error) {
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            storageDown_ = true;
+        }
+        wake_.notify_all();
+        link_.storageFailed(error.what());
+    }
+}
+
 void GroupEngine::loop()
 {
     std::unique_lock<std::mutex> lock(mutex_);
-    while (!stopping_) {
+    while (!stopping_ && !storageDown_) {
         nudged_ = false;
         const std::int64_t now = clock_();
         const bool countDue = countStale_ && now - countedAt_ >= kMemberCountPeriodMs;
@@ -139,7 +166,7 @@ void GroupEngine::loop()
         }
         pumpOnce();
         lock.lock();
-        const auto woken = [this]() { return stopping_ || nudged_; };
+        const auto woken = [this]() { return stopping_ || nudged_ || storageDown_; };
         if (const std::optional<std::int64_t> waitMs = untilDueLocked(); waitMs.has_value()) {
             wake_.wait_for(lock, std::chrono::milliseconds(*waitMs), woken);
         } else {
@@ -162,6 +189,14 @@ std::optional<std::int64_t> GroupEngine::untilDueLocked() const
     if (sweepStale_) {
         sooner(sweptAt_ + kSweepMs);
     }
+    for (const auto& [fingerprint, until] : pausedUntil_) {
+        sooner(until);
+    }
+    for (const std::string& fingerprint : held_) {
+        if (const std::optional<std::int64_t> since = store_.offlineSince(fingerprint)) {
+            sooner(*since + kDeadAfterMs);
+        }
+    }
     if (!dueAt.has_value()) {
         return std::nullopt;
     }
@@ -173,6 +208,8 @@ void GroupEngine::run(Actions& actions)
     for (const std::function<void()>& action : actions) {
         try {
             action();
+        } catch (const client::StorageError&) {
+            throw;
         } catch (const std::exception& error) {
             log::warn("group: a send did not leave: {}", error.what());
         }
@@ -196,6 +233,9 @@ void GroupEngine::saveLocked(const Member& member)
     store_.putMember(member);
     if (member.state != MemberState::eMember) {
         endHistoryLocked(member.fingerprint);
+        held_.erase(member.fingerprint);
+        pausedUntil_.erase(member.fingerprint);
+        store_.clearOffline(member.fingerprint);
     }
     noteRosterLocked(before, member);
     markStaleLocked(true);
@@ -434,8 +474,8 @@ void GroupEngine::onIncoming(const client::IncomingMessage& message)
     Actions actions;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        if (!message.sentByUs) {
-            held_.erase(message.fromFingerprint);
+        if (!message.sentByUs && held_.erase(message.fromFingerprint) > 0) {
+            store_.clearOffline(message.fromFingerprint);
         }
         handleLocked(message, prefetched, actions);
         receiptLocked(message, actions);
@@ -571,7 +611,7 @@ void GroupEngine::handleLocked(
     }
     if (message.contentType == "edit") {
         std::optional<Post> post = store_.post(message.refId);
-        if (post && post->author == peer && !post->deleted
+        if (post && post->author == peer && !post->deleted && postAllowedLocked(peer, actions)
             && (post->type == kTypeText || post->type == kTypeImage || isFileLike(post->type))) {
             post->text = message.text;
             client::RelayedPost sizing = relayedLocked(*post);
@@ -605,7 +645,7 @@ void GroupEngine::handleLocked(
     }
     if (message.contentType == "reaction") {
         const std::optional<Post> post = store_.post(message.refId);
-        if (post && !post->deleted) {
+        if (post && !post->deleted && postAllowedLocked(peer, actions)) {
             store_.setReaction(post->id, peer, message.text);
             (void)store_.appendLog(LogKind::eReactions, post->id);
         }
@@ -622,9 +662,11 @@ void GroupEngine::handleLocked(
         const std::string& data = message.callbackData;
         const bool approve = data.starts_with(kApprove);
         if ((approve || data.starts_with(kDecline)) && member.admin) {
-            const std::string number
-                = data.substr(std::string(approve ? kApprove : kDecline).size());
-            decideLocked(std::stoll(number), approve, member.name, actions);
+            const std::optional<std::int64_t> number
+                = requestNumber(data.substr(std::string(approve ? kApprove : kDecline).size()));
+            if (number.has_value()) {
+                decideLocked(*number, approve, member.name, actions);
+            }
             return;
         }
         commandLocked(member, data, actions);
@@ -820,6 +862,9 @@ void GroupEngine::commandLocked(Member& member, const std::string& line, Actions
         return;
     }
     if (command == kContactableCommand) {
+        if (!postAllowedLocked(member.fingerprint, actions)) {
+            return;
+        }
         member.contactable = argument == "on";
         saveLocked(member);
         return;
@@ -886,7 +931,7 @@ void GroupEngine::renameLocked(
     }
     const std::optional<NameCheck> check
         = freeNameLocked(member.fingerprint, message.text, actions);
-    if (!check) {
+    if (!check || !postAllowedLocked(member.fingerprint, actions)) {
         return;
     }
     renaming_.erase(member.fingerprint);
@@ -948,14 +993,13 @@ void GroupEngine::blockLocked(const std::string& fingerprint, Actions& actions)
 
 void GroupEngine::deletePostLocked(const std::string& id)
 {
-    std::optional<Post> post = store_.post(id);
+    const std::optional<Post> post = store_.post(id);
     if (!post || post->deleted) {
         return;
     }
-    post->deleted = true;
-    store_.updatePost(*post);
-    store_.setPinned(post->id, false);
     (void)store_.appendLog(LogKind::eDelete, post->id);
+    store_.erasePost(post->id);
+    store_.setPinned(post->id, false);
 }
 
 std::string GroupEngine::chatDescriptor(const Member& member) const
@@ -970,6 +1014,12 @@ void GroupEngine::pumpOnce()
     Actions actions;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
+        std::erase_if(pausedUntil_, [now = clock_()](const auto& entry) { return now >= entry.second; });
+        for (const std::string& fingerprint : std::set<std::string>(held_)) {
+            if (deadLocked(fingerprint)) {
+                goneLocked(fingerprint);
+            }
+        }
         std::size_t busy = static_cast<std::size_t>(
             std::count_if(inFlight_.begin(), inFlight_.end(), [this](const auto& entry) {
                 return entry.second && waiting_.count(entry.first) == 0;
@@ -981,7 +1031,7 @@ void GroupEngine::pumpOnce()
             if (member.state != MemberState::eMember || inFlight_[fingerprint]) {
                 continue;
             }
-            if (held_.count(fingerprint) != 0) {
+            if (held_.count(fingerprint) != 0 || pausedUntil_.count(fingerprint) != 0) {
                 continue;
             }
             Member copy = member;
@@ -1027,27 +1077,29 @@ client::RelayedPost GroupEngine::relayedLocked(const Post& post) const
 std::optional<std::function<void()>> GroupEngine::nextRelayLocked(Member& member)
 {
     const std::string peer = member.fingerprint;
-    const auto done = [this, peer](const std::int64_t seq) {
+    const auto done = [this, peer](const std::int64_t seq, const bool carriesList) {
         client::DeliveryWatch watch;
         watch.onPhase = [this, peer](const std::string& phase) {
             if (phase != client::kPhaseWaiting) {
                 return;
             }
-            bool gone = false;
-            {
-                const std::lock_guard<std::mutex> lock(mutex_);
-                gone = waitingLocked(peer);
-            }
-            if (gone) {
-                link_.withdraw(peer);
-            }
+            untilStorageFails([this, peer]() {
+                bool gone = false;
+                {
+                    const std::lock_guard<std::mutex> lock(mutex_);
+                    gone = waitingLocked(peer);
+                }
+                if (gone) {
+                    link_.withdraw(peer);
+                }
+            });
             nudge();
         };
-        watch.onOutcome = [this, peer, seq](const client::OutboundCourier::Outcome& outcome) {
-            {
+        watch.onOutcome = [this, peer, seq, carriesList](const client::OutboundCourier::Outcome& outcome) {
+            untilStorageFails([this, peer, seq, carriesList, &outcome]() {
                 const std::lock_guard<std::mutex> lock(mutex_);
-                deliveredLocked(peer, seq, outcome);
-            }
+                deliveredLocked(peer, seq, carriesList, outcome);
+            });
             nudge();
         };
         return watch;
@@ -1056,13 +1108,15 @@ std::optional<std::function<void()>> GroupEngine::nextRelayLocked(Member& member
         return [this, peer, send = std::move(send)]() {
             try {
                 send();
+            } catch (const client::StorageError&) {
+                throw;
             } catch (const std::exception& error) {
                 log::error("group: a relay to {} did not leave; it waits until they are heard"
                            " from: {}",
                     log::redact(peer), error.what());
                 const std::lock_guard<std::mutex> lock(mutex_);
                 inFlight_[peer] = false;
-                held_.insert(peer);
+                holdLocked(peer);
             }
         };
     };
@@ -1209,7 +1263,7 @@ std::optional<std::function<void()>> GroupEngine::nextRelayLocked(Member& member
         // Its last posts were deleted on the way: nothing else is left to carry the end of it.
         client::RelayedPost ending = about(client::RelayKind::eReactions, {});
         ending.reactions = nlohmann::json::array();
-        return guarded([this, peer, items = std::vector{std::move(ending)}, watch = done(scanned)]() {
+        return guarded([this, peer, items = std::vector{std::move(ending)}, watch = done(scanned, false)]() {
             link_.relay(peer, items, watch);
         });
     }
@@ -1237,15 +1291,15 @@ std::optional<std::function<void()>> GroupEngine::nextRelayLocked(Member& member
             history->second.done = item.history ? item.history->done : history->second.run.total;
         }
     }
-    sentList.erase(
-        sentList.begin(), sentList.begin() + static_cast<std::ptrdiff_t>(std::min(fit, listedLeft)));
-    return guarded([this, peer, items, watch = done(seqs[fit - 1])]() {
+    const std::size_t listSent = std::min(fit, listedLeft);
+    sentList.erase(sentList.begin(), sentList.begin() + static_cast<std::ptrdiff_t>(listSent));
+    return guarded([this, peer, items, watch = done(seqs[fit - 1], listSent > 0)]() {
         link_.relay(peer, items, watch);
     });
 }
 
 void GroupEngine::deliveredLocked(const std::string& fingerprint, const std::int64_t seq,
-    const client::OutboundCourier::Outcome& outcome)
+    const bool carriedList, const client::OutboundCourier::Outcome& outcome)
 {
     inFlight_[fingerprint] = false;
     waiting_.erase(fingerprint);
@@ -1272,8 +1326,16 @@ void GroupEngine::deliveredLocked(const std::string& fingerprint, const std::int
     if (member.state != MemberState::eMember) {
         return;
     }
+    if (carriedList && (outcome.errorCode == kStorageFull || outcome.errorCode == kRateLimited)) {
+        queueListLocked(fingerprint);
+    }
+    if (outcome.errorCode == kRateLimited) {
+        pausedUntil_[fingerprint] = clock_() + kRateLimitPauseMs;
+        log::info("group: {}'s server takes no more this minute; relays wait", log::redact(fingerprint));
+        return;
+    }
     if (outcome.errorCode == kStorageFull) {
-        held_.insert(fingerprint);
+        holdLocked(fingerprint);
         log::info("group: {}'s mailbox is full; relays wait until they are heard from",
             log::redact(fingerprint));
         return;
@@ -1285,6 +1347,18 @@ void GroupEngine::deliveredLocked(const std::string& fingerprint, const std::int
     saveLocked(member);
 }
 
+void GroupEngine::holdLocked(const std::string& fingerprint)
+{
+    held_.insert(fingerprint);
+    store_.markOffline(fingerprint, clock_());
+}
+
+bool GroupEngine::deadLocked(const std::string& fingerprint) const
+{
+    const std::optional<std::int64_t> since = store_.offlineSince(fingerprint);
+    return since.has_value() && clock_() - *since >= kDeadAfterMs;
+}
+
 bool GroupEngine::waitingLocked(const std::string& fingerprint)
 {
     const auto found = members_.find(fingerprint);
@@ -1292,17 +1366,10 @@ bool GroupEngine::waitingLocked(const std::string& fingerprint)
         return false;
     }
     waiting_.insert(fingerprint);
-    const std::int64_t now = clock_();
-    const std::optional<std::int64_t> since = store_.offlineSince(fingerprint);
-    if (!since) {
-        store_.markOffline(fingerprint, now);
+    if (!deadLocked(fingerprint)) {
+        store_.markOffline(fingerprint, clock_());
         return false;
     }
-    if (now - *since < kDeadAfterMs) {
-        return false;
-    }
-    store_.clearOffline(fingerprint);
-    held_.erase(fingerprint);
     goneLocked(fingerprint);
     return true;
 }
@@ -1318,8 +1385,10 @@ GroupLink::Outcome GroupEngine::watchRefusal(const std::string& peer)
                 outcome.errorMessage.empty() ? outcome.errorCode : outcome.errorMessage);
             return;
         }
-        const std::lock_guard<std::mutex> lock(mutex_);
-        refusedLocked(peer);
+        untilStorageFails([this, peer]() {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            refusedLocked(peer);
+        });
     };
 }
 

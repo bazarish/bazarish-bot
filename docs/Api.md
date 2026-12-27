@@ -584,8 +584,9 @@ A group without history keeps a buffer of posts: the ones a newcomer receives
 yet, and the last ten posts in any case - by them the group tells a post it has
 already taken in from a new one, so `historySize` below ten, `0` included, takes
 nothing away from that memory. What falls behind all three is deleted. A member
-who takes no delivery for 30 days leaves, so a silent member holds the buffer
-open for 30 days at most.
+who takes no delivery for 30 days leaves, a full mailbox included, so a silent
+member holds the buffer open for 30 days at most. A deleted post is listed with
+an empty text.
 
 A picture or a voice note is kept as long as the post is shown: within
 `historySize` or still owed to a member. The ten posts held past that are text

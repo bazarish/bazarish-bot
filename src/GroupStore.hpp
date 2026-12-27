@@ -138,6 +138,7 @@ public:
     std::string postBefore(std::int64_t seq) const;
     std::int64_t addPost(Post post);
     void updatePost(const Post& post);
+    void erasePost(const std::string& id);
     std::vector<Post> recentPosts(std::int64_t limit) const;
     void dropMediaBefore(std::int64_t seq);
     void dropSpentBefore(std::int64_t seq);

@@ -32,6 +32,7 @@ inline constexpr std::int64_t kLeastPostsKept = 10;
 inline constexpr std::size_t kMaxRelaysInFlight = 16;
 inline constexpr std::int64_t kPostWindowMs = 60 * 1000;
 inline constexpr std::size_t kMaxPostsPerWindow = 30;
+inline constexpr std::int64_t kRateLimitPauseMs = 60 * 1000;
 
 struct GroupLink {
     using Outcome = std::function<void(const client::OutboundCourier::Outcome&)>;
@@ -55,6 +56,7 @@ struct GroupLink {
     std::function<std::size_t(const std::vector<client::RelayedPost>& posts)> fitting;
     std::function<std::optional<Bytes>(const std::string& id, const std::string& type)> media;
     std::function<void(const std::string& peer, const std::string& infoHash)> askToSeed;
+    std::function<void(const std::string& reason)> storageFailed;
 };
 
 class GroupEngine {
@@ -134,8 +136,10 @@ private:
     bool writesLocked(const Member& member) const;
     bool postAllowedLocked(const std::string& fingerprint, Actions& actions);
     void saveLocked(const Member& member);
-    void deliveredLocked(const std::string& fingerprint, std::int64_t seq,
+    void deliveredLocked(const std::string& fingerprint, std::int64_t seq, bool carriedList,
         const client::OutboundCourier::Outcome& outcome);
+    void holdLocked(const std::string& fingerprint);
+    bool deadLocked(const std::string& fingerprint) const;
     // True when the member has waited long enough to count as gone.
     bool waitingLocked(const std::string& fingerprint);
     GroupLink::Outcome watchRefusal(const std::string& peer);
@@ -150,9 +154,10 @@ private:
     void run(Actions& actions);
     void nudge();
     void markStaleLocked(bool members);
-    // Until the member count or the media sweep is due; none while neither has changed.
+    // Until the member count, the media sweep, a paused or a held member is due; none without one.
     std::optional<std::int64_t> untilDueLocked() const;
     void loop();
+    void untilStorageFails(const std::function<void()>& work);
 
     GroupStore store_;
     GroupLink link_;
@@ -161,6 +166,7 @@ private:
     std::map<std::string, Member> members_;
     // Relays held until something comes from the member: a full mailbox or a local failure.
     std::set<std::string> held_;
+    std::map<std::string, std::int64_t> pausedUntil_;
     std::map<std::string, bool> inFlight_;
     // In flight to a member whose server does not answer: held by the outbox, not by a slot.
     std::set<std::string> waiting_;
@@ -193,6 +199,7 @@ private:
     std::condition_variable wake_;
     bool stopping_ = false;
     bool nudged_ = false;
+    bool storageDown_ = false;
     std::thread pump_;
 };
 

@@ -164,6 +164,8 @@ GroupStore::GroupStore(const std::filesystem::path& file)
                   " mime TEXT NOT NULL, media BLOB, durationMs INTEGER NOT NULL,"
                   " replyTo TEXT NOT NULL, sentAt INTEGER NOT NULL, edited INTEGER NOT NULL,"
                   " deleted INTEGER NOT NULL, seq INTEGER NOT NULL)");
+    database_.run("CREATE INDEX IF NOT EXISTS hosted_posts_seq ON hosted_posts(seq)");
+    database_.run("CREATE INDEX IF NOT EXISTS hosted_posts_media ON hosted_posts(seq) WHERE media IS NOT NULL");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_post_albums (id TEXT PRIMARY KEY,"
                   " partOf TEXT NOT NULL)");
     database_.run("CREATE TABLE IF NOT EXISTS hosted_post_offers (id TEXT PRIMARY KEY,"
@@ -331,12 +333,22 @@ std::int64_t GroupStore::addPost(Post post)
 
 void GroupStore::updatePost(const Post& post)
 {
-    Statement update(database_, "UPDATE hosted_posts SET text = ?, edited = ?, deleted = ? WHERE id = ?");
+    Statement update(database_, "UPDATE hosted_posts SET text = ?, edited = ? WHERE id = ?");
     update.bind(1, post.text);
     update.bind(2, flag(post.edited));
-    update.bind(3, flag(post.deleted));
-    update.bind(4, post.id);
+    update.bind(3, post.id);
     (void)update.step();
+}
+
+void GroupStore::erasePost(const std::string& id)
+{
+    Statement update(database_, "UPDATE hosted_posts SET deleted = 1, text = '', media = NULL, mediaName = '',"
+                                " mime = '', durationMs = 0 WHERE id = ?");
+    update.bind(1, id);
+    (void)update.step();
+    Statement offer(database_, "DELETE FROM hosted_post_offers WHERE id = ?");
+    offer.bind(1, id);
+    (void)offer.step();
 }
 
 std::vector<Post> GroupStore::recentPosts(const std::int64_t limit) const

@@ -35,8 +35,10 @@ refused, a client's `user` account among them.
   price is that a server holding several members sees one sender in their
   mailboxes and learns they share a group, though not which. The protocol
   allows this for a group host and nobody else (`docs-main`,
-  `api/Federation.md`). A member posts at most 30 times a minute; past that the
-  group drops the post and says so once a minute.
+  `api/Federation.md`). Posts, edits, reactions, name changes and the contact
+  switch of one member come to at most 30 a minute together; past that the group
+  drops them and says so once a minute. A member deletes their own posts at any
+  rate.
 - A **seeder** sends as a bot does. It seeds each user's files from a destination
   of that user's own, made when the user first writes, so the files of different
   users are not linked by address (`docs-main`, `Seeder.md`). The files lie under
@@ -62,20 +64,25 @@ one-id-one-row rule would not hold.
   and the log survives a restart: a post to a thousand members that takes an
   hour is not lost by stopping halfway. A refusal from the member's server
   (`DELIVERY_REJECTED`) means the member left: the name stays theirs and the
-  pump stops. A full mailbox (`STORAGE_FULL`) holds the member's relays until
+  pump stops. Past the server's limit of letters a minute
+  (`CONTACT_RATE_LIMITED`) the member's relays pause for a minute and go on from
+  the same row. A full mailbox (`STORAGE_FULL`) holds the member's relays until
   anything comes from them; any other refusal is final for those rows, which
   the member's cursor passes. A relay that fails on the bot's own side is an
   error and also holds the member's relays until they are heard from. A member
   whose server does not answer keeps their relay in the
-  outbox, which does not hold one of the pump's slots, and goes on the offline
-  list; after 30 days on it they leave and the relay is withdrawn.
+  outbox, which does not hold one of the pump's slots. All three - a full
+  mailbox, a failure here, a silent server - put the member on the offline
+  list; after 30 days on it they leave, and what waited for them is withdrawn.
 - **The host's own posts.** A post from the panel or `POST /v1/group/posts` is a row
   with no author: it goes to every member, admins included, marked `fromHost`,
   so a channel needs no member account behind it.
 - **History is a cursor.** A newcomer's cursor starts N posts back, so the last
   N arrive as ordinary relays, built from each post's current state.
-- **What the log holds.** A picture or a voice note is dropped once it is behind
-  both the newcomer's N and every member's cursor. With no history for the
+- **What the log holds.** A picture or a voice note lives in the log alone: the
+  account's own copy goes as soon as the post is taken in. It is dropped once it
+  is behind both the newcomer's N and every member's cursor. A deleted post
+  keeps its id and loses its text, media and file offer at once. With no history for the
   account the posts themselves go the same way, so the log is a buffer: the
   newcomer's N, whatever the member furthest behind has not taken, and the last
   ten posts in any case. Those ten are how a post already taken in is told from a
