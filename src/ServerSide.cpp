@@ -162,6 +162,7 @@ void ServerSide::start()
         [cards = nodeCards_](const std::string& fingerprint) { return cards->card(fingerprint); },
         std::function<void()>{});
     destinations_->reloadPersisted(nowSeconds());
+    destinations_->startSweeper();
     options.accountRevocation
         = [cards = nodeCards_](const std::string& user) { return cards->revocation(user); };
     options.accountCard = [cards = nodeCards_](const std::string& user) -> std::optional<Bytes> {
