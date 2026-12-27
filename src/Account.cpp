@@ -944,6 +944,7 @@ void Account::drainMailbox()
         } catch (const client::StorageError&) {
             throw;
         } catch (const std::exception&) {
+            // error-hiding: allowed - rethrown once every letter is taken in
             unacknowledged = std::current_exception();
         }
     }
