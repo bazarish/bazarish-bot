@@ -611,6 +611,10 @@ function previewOf(line) {
     return "[" + line.type + "]";
 }
 
+function confirmed(question, details) {
+    return window.confirm(question + "\n\n" + details);
+}
+
 // On a narrow screen the log is as tall as its lines and the page scrolls instead.
 function scrollerOf(log) {
     return log.scrollHeight > log.clientHeight ? log : document.scrollingElement;
@@ -885,6 +889,9 @@ function toolsFor(line) {
         const drop = node("button", "line-tool", t("delete"));
         drop.type = "button";
         drop.onclick = async () => {
+            if (!window.confirm(t("Delete the message on both sides?"))) {
+                return;
+            }
             await call("DELETE", base() + "/messages/" + line.messageId
                 + "?peer=" + encodeURIComponent(peer));
             await drawThread();
@@ -1740,6 +1747,9 @@ function tokenRow(token) {
     row.append(keys, node("span", "row-tags"));
     const revoke = node("button", "btn btn-danger btn-copy", t("Revoke"));
     revoke.onclick = async () => {
+        if (!confirmed(t("Revoke the token?"), token.name)) {
+            return;
+        }
         await call("DELETE", base() + "/tokens/" + encodeURIComponent(token.name));
         await render();
     };
@@ -2397,6 +2407,9 @@ function switchOffCard() {
     const footer = node("p", "form-footer");
     const off = node("button", "btn btn-quiet", t("Switch off"));
     off.onclick = async () => {
+        if (!confirmed(t("Switch off"), t("The account stops answering, and its I2P address goes down"))) {
+            return;
+        }
         off.disabled = true;
         try {
             await call("POST", base(), {action: "disable"});
@@ -2852,7 +2865,7 @@ function memberRow(member, refresh) {
         act(member.contactable ? N_("Refuse contact requests") : N_("Accept contact requests"),
             member.contactable ? "uncontactable" : "contactable", false);
         if (!member.admin) {
-            act(N_("Exclude"), "exclude", true);
+            act(N_("Exclude"), "exclude", true, t("Exclude %1?", member.name) + "\n\n" + t("They can join again"));
         }
     } else if (member.state === "banned") {
         act(N_("Unblock"), "unblock", false);
