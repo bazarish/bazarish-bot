@@ -7,6 +7,7 @@
 #include <bazarish/CatalogNode.hpp>
 #include <bazarish/CatalogStore.hpp>
 #include <bazarish/I2p.hpp>
+#include <bazarish/SealedPeer.hpp>
 
 #include <atomic>
 #include <condition_variable>
@@ -16,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <thread>
 #include <vector>
@@ -25,6 +27,14 @@ namespace bazarish::bot {
 std::string catalogAliasKey(const std::string& alias, const std::string& word);
 
 inline constexpr char kNoNodeAnswered[] = "no catalog node answered";
+// One zero byte more is 256 times the work: five would keep a core busy for weeks.
+inline constexpr std::size_t kMaxMinedZeroBytes = 4;
+
+std::vector<catalog::PublishAnswer> publishAt(catalog::CatalogStore& store, const std::vector<std::string>& targets,
+    const Bytes& wire, std::uint64_t now, const peer::RawAsk& raw, const std::stop_token& stop = {});
+
+std::optional<std::size_t> zeroBytesToGetIn(
+    const std::vector<catalog::PublishAnswer>& answers, std::uint64_t aliasWeight);
 
 class CatalogHost {
 public:
@@ -73,15 +83,14 @@ private:
         std::jthread thread;
     };
 
-    void serve(Account& account, bool listed, std::uint64_t now);
-    void sendFarewells(std::uint64_t now);
+    void serve(Account& account, bool listed, std::uint64_t now, const std::stop_token& stop);
+    void sendFarewells(std::uint64_t now, const std::stop_token& stop);
     void startMining(const Account& account, std::size_t zeroBytes);
     void cancelMining(const std::string& fingerprint);
     void reapMiners();
     catalog::ListingBody bodyOf(Account& account, const Published& held, std::uint64_t now) const;
-    std::vector<Bytes> proveAliases(catalog::ListingBody& body, std::uint64_t now);
-    std::vector<catalog::PublishAnswer> send(const Bytes& wire, std::uint64_t now);
-    void mineStronger(const Account& account, const Bytes& wire, const catalog::Floor& floor, std::uint64_t now);
+    std::vector<Bytes> proveAliases(catalog::ListingBody& body, std::uint64_t now, const std::stop_token& stop);
+    std::vector<catalog::PublishAnswer> send(const Bytes& wire, std::uint64_t now, const std::stop_token& stop);
     void save() const;
 
     i2p::Router& router_;

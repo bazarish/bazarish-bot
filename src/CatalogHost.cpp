@@ -92,6 +92,49 @@ std::string catalogAliasKey(const std::string& alias, const std::string& word)
     return word.empty() ? alias : alias + "-" + word;
 }
 
+std::vector<catalog::PublishAnswer> publishAt(catalog::CatalogStore& store, const std::vector<std::string>& targets,
+    const Bytes& wire, const std::uint64_t now, const peer::RawAsk& raw, const std::stop_token& stop)
+{
+    peer::Client client(peer::Padding::eNone);
+    std::vector<catalog::PublishAnswer> answers;
+    for (const std::string& target : targets) {
+        const std::optional<tunnel::Response> answer
+            = client.ask(peer::parseAddress(target), peer::requestFor("POST", catalog::kPublishPath, wire), raw);
+        if (stop.stop_requested()) {
+            break;
+        }
+        if (!answer.has_value() || answer->status != http::kStatusOk) {
+            store.peerFailed(target);
+            continue;
+        }
+        try {
+            answers.push_back(catalog::decodePublishAnswer(answer->body));
+        } catch (const std::exception& error) {
+            log::info("catalog: the answer of {} does not read: {}", log::redact(target), error.what());
+            store.peerFailed(target);
+            continue;
+        }
+        store.peerAnswered(target, now);
+    }
+    return answers;
+}
+
+std::optional<std::size_t> zeroBytesToGetIn(
+    const std::vector<catalog::PublishAnswer>& answers, const std::uint64_t aliasWeight)
+{
+    std::optional<std::size_t> easiest;
+    for (const catalog::PublishAnswer& answer : answers) {
+        if (answer.taken) {
+            return std::nullopt;
+        }
+        if (answer.floor.has_value() && answer.floor->weight == aliasWeight) {
+            const std::size_t stronger = catalog::leadingZeroBytes(answer.floor->pow) + 1;
+            easiest = std::min(easiest.value_or(stronger), stronger);
+        }
+    }
+    return easiest;
+}
+
 CatalogHost::CatalogHost(
     i2p::Router& router, const std::filesystem::path& stateDir, Settings& settings, AccountList accounts)
     : router_(router)
@@ -370,7 +413,7 @@ void CatalogHost::run(const std::stop_token& stop)
     while (!stop.stop_requested()) {
         reapMiners();
         try {
-            sendFarewells(unixNow());
+            sendFarewells(unixNow(), stop);
         } catch (const std::exception& error) {
             log::info("catalog: a farewell is not sent: {}", error.what());
         }
@@ -386,7 +429,7 @@ void CatalogHost::run(const std::stop_token& stop)
                 continue;
             }
             try {
-                serve(*account, listed, unixNow());
+                serve(*account, listed, unixNow(), stop);
             } catch (const std::exception& error) {
                 log::info("catalog: account {}: {}", id, error.what());
             }
@@ -402,7 +445,7 @@ void CatalogHost::run(const std::stop_token& stop)
     }
 }
 
-void CatalogHost::sendFarewells(const std::uint64_t now)
+void CatalogHost::sendFarewells(const std::uint64_t now, const std::stop_token& stop)
 {
     std::vector<std::pair<std::string, Bytes>> due;
     {
@@ -414,7 +457,10 @@ void CatalogHost::sendFarewells(const std::uint64_t now)
         }
     }
     for (const auto& [fingerprint, wire] : due) {
-        const std::vector<catalog::PublishAnswer> answers = send(wire, now);
+        const std::vector<catalog::PublishAnswer> answers = send(wire, now, stop);
+        if (answers.empty() && stop.stop_requested()) {
+            return;
+        }
         const std::size_t taken = static_cast<std::size_t>(std::count_if(
             answers.begin(), answers.end(), [](const catalog::PublishAnswer& answer) { return answer.taken; }));
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -445,7 +491,8 @@ void CatalogHost::sendFarewells(const std::uint64_t now)
     }
 }
 
-void CatalogHost::serve(Account& account, const bool listed, const std::uint64_t now)
+void CatalogHost::serve(
+    Account& account, const bool listed, const std::uint64_t now, const std::stop_token& stop)
 {
     const std::string fingerprint = account.fingerprint();
     const std::optional<Published> known = published(fingerprint);
@@ -487,7 +534,7 @@ void CatalogHost::serve(Account& account, const bool listed, const std::uint64_t
     if (content == held.content && !held.removed && now < held.republishAt) {
         return;
     }
-    const std::vector<Bytes> proofs = proveAliases(body, now);
+    const std::vector<Bytes> proofs = proveAliases(body, now, stop);
     catalog::ListingParts parts;
     parts.body = std::move(body);
     parts.nonce = held.nonce;
@@ -504,8 +551,10 @@ void CatalogHost::serve(Account& account, const bool listed, const std::uint64_t
     }
 
     const Bytes wire = account.issueCatalogListing(parts);
-    const std::vector<catalog::PublishAnswer> answers = send(wire, now);
-    std::optional<catalog::Floor> floor;
+    const std::vector<catalog::PublishAnswer> answers = send(wire, now, stop);
+    if (answers.empty() && stop.stop_requested()) {
+        return;
+    }
     std::size_t takenBy = 0;
     std::string note = answers.empty() ? kNoNodeAnswered : std::string();
     for (const catalog::PublishAnswer& answer : answers) {
@@ -514,9 +563,6 @@ void CatalogHost::serve(Account& account, const bool listed, const std::uint64_t
             continue;
         }
         note = answer.refused + ": " + answer.reason;
-        if (answer.floor.has_value()) {
-            floor = answer.floor;
-        }
     }
     {
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -542,20 +588,18 @@ void CatalogHost::serve(Account& account, const bool listed, const std::uint64_t
         }
         save();
     }
-    if (floor.has_value()) {
-        mineStronger(account, wire, *floor, now);
-    }
-}
-
-void CatalogHost::mineStronger(
-    const Account& account, const Bytes& wire, const catalog::Floor& floor, const std::uint64_t now)
-{
-    if (catalog::checkListing(wire, registry::builtInRoot(), now).aliasWeight != floor.weight) {
+    const std::optional<std::size_t> stronger
+        = zeroBytesToGetIn(answers, catalog::checkListing(wire, registry::builtInRoot(), now).aliasWeight);
+    if (!stronger.has_value()) {
         return;
     }
-    const std::size_t stronger = catalog::leadingZeroBytes(floor.pow) + 1;
+    if (*stronger > kMaxMinedZeroBytes) {
+        log::info("catalog: the catalog is full, and a proof of work of {} zero bytes is not mined for account {}",
+            *stronger, account.id());
+        return;
+    }
     log::info("catalog: the catalog is full, account {} needs a stronger proof of work", account.id());
-    startMining(account, stronger);
+    startMining(account, *stronger);
 }
 
 catalog::ListingBody CatalogHost::bodyOf(Account& account, const Published& held, const std::uint64_t now) const
@@ -578,14 +622,15 @@ catalog::ListingBody CatalogHost::bodyOf(Account& account, const Published& held
     return body;
 }
 
-std::vector<Bytes> CatalogHost::proveAliases(catalog::ListingBody& body, const std::uint64_t now)
+std::vector<Bytes> CatalogHost::proveAliases(
+    catalog::ListingBody& body, const std::uint64_t now, const std::stop_token& stop)
 {
     std::vector<Bytes> answers;
     if (body.aliases.empty()) {
         return answers;
     }
     const registry::RegistryLink link
-        = client::registryLinkOverI2p(router_, settings_.privacy(), kLabel, client::registryFloorIn(dir_));
+        = client::registryLinkOverI2p(router_, settings_.privacy(), kLabel, client::registryFloorIn(dir_), stop);
     std::vector<std::string> hosts = link.readHosts;
     shuffleSecurely(hosts);
     const Descriptor own = parseDescriptor(body.invite);
@@ -616,7 +661,8 @@ std::vector<Bytes> CatalogHost::proveAliases(catalog::ListingBody& body, const s
     return answers;
 }
 
-std::vector<catalog::PublishAnswer> CatalogHost::send(const Bytes& wire, const std::uint64_t now)
+std::vector<catalog::PublishAnswer> CatalogHost::send(
+    const Bytes& wire, const std::uint64_t now, const std::stop_token& stop)
 {
     const std::optional<std::string> own = nodeAddress();
     std::vector<std::string> targets;
@@ -628,26 +674,14 @@ std::vector<catalog::PublishAnswer> CatalogHost::send(const Bytes& wire, const s
             break;
         }
     }
-    std::vector<catalog::PublishAnswer> answers;
     if (targets.empty()) {
-        return answers;
+        return {};
     }
     const std::shared_ptr<i2p::Endpoint> sender = router_.createEndpoint(senderEndpoint());
-    if (!sender->waitReady(kSenderReady)) {
-        sender->stop();
-        return answers;
-    }
-    peer::Client client(peer::Padding::eNone);
-    const peer::RawAsk raw = catalog::rawAskOver(sender);
-    for (const std::string& target : targets) {
-        const std::optional<tunnel::Response> answer
-            = client.ask(peer::parseAddress(target), peer::requestFor("POST", catalog::kPublishPath, wire), raw);
-        if (!answer.has_value() || answer->status != http::kStatusOk) {
-            store_.peerFailed(target);
-            continue;
-        }
-        store_.peerAnswered(target, now);
-        answers.push_back(catalog::decodePublishAnswer(answer->body));
+    const std::stop_callback onStop(stop, [&sender]() { sender->stop(); });
+    std::vector<catalog::PublishAnswer> answers;
+    if (sender->waitReady(kSenderReady, stop)) {
+        answers = publishAt(store_, targets, wire, now, catalog::rawAskOver(sender), stop);
     }
     sender->stop();
     return answers;
