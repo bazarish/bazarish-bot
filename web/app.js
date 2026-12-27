@@ -24,6 +24,7 @@ const kLinkPollMs = 10000;
 const kEventWaitSeconds = 45;
 const kRetryMs = 3000;
 const kSaidShownMs = 1600;
+const kEndSlackPx = 24;
 const kAliasSigil = "!";
 const kAliasIdlePollMs = 5000;
 const kCatalogPollMs = 30000;
@@ -610,6 +611,52 @@ function previewOf(line) {
     return "[" + line.type + "]";
 }
 
+// On a narrow screen the log is as tall as its lines and the page scrolls instead.
+function scrollerOf(log) {
+    return log.scrollHeight > log.clientHeight ? log : document.scrollingElement;
+}
+
+function topOf(scroller) {
+    return scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top;
+}
+
+function readPlace(log) {
+    const scroller = scrollerOf(log);
+    if (scroller.scrollTop + scroller.clientHeight + kEndSlackPx >= scroller.scrollHeight) {
+        return null;
+    }
+    const top = topOf(scroller);
+    return Array.from(log.children, (line) => ({id: line.dataset.id, box: line.getBoundingClientRect()}))
+        .filter((line) => line.box.bottom > top && line.box.top < top + scroller.clientHeight)
+        .map((line) => ({id: line.id, below: line.box.top - top}));
+}
+
+function restorePlace(log, place) {
+    if (place === null) {
+        scrollToEnd(log);
+        return;
+    }
+    const kept = new Map(Array.from(log.children, (line) => [line.dataset.id, line]));
+    const held = place.find((line) => kept.has(line.id));
+    if (held) {
+        const scroller = scrollerOf(log);
+        const moved = kept.get(held.id).getBoundingClientRect().top - topOf(scroller) - held.below;
+        scroller.scrollTop = Math.round(scroller.scrollTop + moved);
+    }
+}
+
+function scrollToEnd(log) {
+    const scroller = scrollerOf(log);
+    scroller.scrollTop = scroller.scrollHeight;
+}
+
+function followEnd() {
+    const log = document.querySelector("#thread .log");
+    if (log) {
+        scrollToEnd(log);
+    }
+}
+
 async function drawThread() {
     const thread = el("thread");
     if (!thread) {
@@ -630,8 +677,11 @@ async function drawThread() {
         log.append(lineNode(line));
     }
     const composer = thread.querySelector(".composer");
+    let place = null;
     if (composer && composer.dataset.peer === shown) {
-        thread.querySelector(".log").replaceWith(log);
+        const old = thread.querySelector(".log");
+        place = readPlace(old);
+        old.replaceWith(log);
     } else {
         const head = node("div", "thread-head");
         head.append(node("span", "thread-name", nameOf(shown)),
@@ -641,7 +691,7 @@ async function drawThread() {
         thread.replaceChildren(head, log, fresh);
         fresh.querySelector(".field").focus();
     }
-    log.scrollTop = log.scrollHeight;
+    restorePlace(log, place);
 }
 
 function clearButton(chatPeer, everyone) {
@@ -684,6 +734,7 @@ function composerFor(chatPeer) {
             await call("POST", base() + "/messages/" + target.messageId, {peer: chatPeer, text});
         } else {
             await call("POST", base() + "/messages", {peer: chatPeer, text});
+            followEnd();
         }
         await drawThread();
         await drawChats();
@@ -731,6 +782,7 @@ function markupActions(chatPeer, bubble) {
         send: async (text) => {
             try {
                 await call("POST", base() + "/messages", {peer: chatPeer, text});
+                followEnd();
                 await drawThread();
                 await drawChats();
             } catch (error) {
@@ -765,6 +817,7 @@ function lineNode(line) {
     const isNote = line.type !== "text";
     const held = node("div", "line" + (line.outgoing ? " is-out" : "")
         + (isNote ? " is-note" : ""));
+    held.dataset.id = line.id;
 
     const bubble = node("div", "bubble");
     if (isNote) {
@@ -3416,8 +3469,8 @@ async function render() {
     }
     const log = document.querySelector("#thread .log");
     if (log) {
-        log.scrollTop = log.scrollHeight;
         document.querySelector("#thread .composer .field").focus();
+        scrollToEnd(log);
     }
     const summary = accounts.find((account) => account.id === accountId);
     if (summary && summary.running && watched !== accountId) {
