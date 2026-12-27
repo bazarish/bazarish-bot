@@ -57,11 +57,17 @@ try {
     write(from / bazarish::bot::kManageNodeKeyFile, "the old host's node key", secret);
     write(config, "{\"operator\": \"me\"}", secret);
 
+    write(from / "accounts" / ".seeder" / "a" / "data" / "film.bin", "seeded bytes", open);
+    write(from / "accounts" / ".seeder" / "a" / "data" / "huge.bin", "", open);
+    fs::resize_file(from / "accounts" / ".seeder" / "a" / "data" / "huge.bin", kMaxBackupBytes + 1);
+    requireBackupFits(from);
+
     const Bytes archive = exportBackup(from, config, "0.0.1", 1780000000);
     checkBackup(archive);
     bool sawConfig = false;
     for (const ZipEntry& entry : unzipStored(archive)) {
         CHECK(entry.name.find(kRestoreUpload) == std::string::npos);
+        CHECK(entry.name.find(".seeder") == std::string::npos);
         CHECK(entry.name.find(bazarish::bot::kManageKeysFile) == std::string::npos);
         CHECK(entry.name.find(bazarish::bot::kManageNodeKeyFile) == std::string::npos);
         sawConfig = sawConfig || entry.name == "config/bot.json";
@@ -110,6 +116,10 @@ try {
     CHECK_THROWS(checkBackup(zipStored(
         {{"bazarish-bot-backup.json", manifest}, {"state//etc/passwd", bytesOf("x")}})));
     checkBackup(zipStored({{"bazarish-bot-backup.json", manifest}, {"state/ok", bytesOf("x")}}));
+
+    write(from / "server" / "mail.bin", "", secret);
+    fs::resize_file(from / "server" / "mail.bin", kMaxBackupBytes);
+    CHECK_THROWS(requireBackupFits(from));
 
     std::fprintf(stderr, "TestBackup passed\n");
     return 0;

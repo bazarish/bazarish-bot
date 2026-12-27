@@ -293,7 +293,9 @@ incremental vacuum (`client-qt/docs/AccountStorage.md`, Compacting).
 The System page exports one zip of the state directory and the config file,
 with a `bazarish-bot-backup.json` manifest naming the format and the version.
 Entries are stored, not deflated, and keep their file modes; a restore writes every
-file readable by the service alone. Before it is
+file readable by the service alone. The files a seeder holds are left out: after a
+restore it fetches them again. A backup is at most 512 MiB, what a restore takes; a
+larger state is refused before any account is closed. Before it is
 written each account erases its epoch keys that are 30 days past their epoch's
 end (`docs-main`, `Identity.md`, Epoch keys), so the archive carries none of them. While it is
 written every account is closed, so no account database is copied mid-write;

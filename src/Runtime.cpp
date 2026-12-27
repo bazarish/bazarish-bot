@@ -384,6 +384,7 @@ void Runtime::quiesced(const std::function<void()>& work)
 
 Bytes Runtime::exportEverything()
 {
+    requireBackupFits(config_.stateDir);
     Bytes archive;
     quiesced([this, &archive]() {
         std::vector<std::shared_ptr<Account>> all;

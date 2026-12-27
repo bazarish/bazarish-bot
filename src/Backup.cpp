@@ -1,6 +1,7 @@
 // Bazarish project (c) 2026
 #include "Backup.hpp"
 #include "HostFiles.hpp"
+#include "SeederEngine.hpp"
 
 #include <bazarish/JsonRead.hpp>
 #include <bazarish/PrivateFile.hpp>
@@ -9,7 +10,9 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <stdexcept>
 #include <string_view>
@@ -72,46 +75,74 @@ bool hostOwn(const fs::path& relative)
     return std::find(kHostOwnFiles.begin(), kHostOwnFiles.end(), relative.generic_string()) != kHostOwnFiles.end();
 }
 
-}  // namespace
-
-Bytes exportBackup(const fs::path& stateDir, const fs::path& configFile,
-    const std::string& version, const std::int64_t createdAt)
+void eachBackedUp(const fs::path& stateDir, const std::function<void(const fs::path&, const fs::path&)>& take)
 {
-    std::vector<ZipEntry> entries;
-    entries.push_back({kManifest, {}});
     for (auto found = fs::recursive_directory_iterator(stateDir);
          found != fs::recursive_directory_iterator(); ++found) {
         const fs::path relative = found->path().lexically_relative(stateDir);
-        if (found->is_directory() && relative == kRouterDirectory) {
+        if (found->is_directory() && (relative == kRouterDirectory || relative.filename() == kSeederDirectory)) {
             found.disable_recursion_pending();
             continue;
         }
         if (!found->is_regular_file() || relative == kRestoreUpload || hostOwn(relative)) {
             continue;
         }
+        take(found->path(), relative);
+    }
+}
+
+void requireRestorable(const std::uint64_t bytes)
+{
+    if (bytes > kMaxBackupBytes) {
+        throw std::runtime_error("the state of this host is larger than the " + std::to_string(kMaxBackupBytes / kMebibyte)
+            + " MiB a backup may be");
+    }
+}
+
+}  // namespace
+
+void requireBackupFits(const fs::path& stateDir)
+{
+    std::uint64_t total = 0;
+    eachBackedUp(stateDir, [&total](const fs::path& file, const fs::path&) {
         std::error_code gone;
-        const fs::perms permissions = fs::status(found->path(), gone).permissions();
+        const std::uintmax_t size = fs::file_size(file, gone);
+        total += gone ? 0 : size;
+    });
+    requireRestorable(total);
+}
+
+Bytes exportBackup(const fs::path& stateDir, const fs::path& configFile,
+    const std::string& version, const std::int64_t createdAt)
+{
+    std::vector<ZipEntry> entries;
+    entries.push_back({kManifest, {}});
+    eachBackedUp(stateDir, [&entries](const fs::path& file, const fs::path& relative) {
+        std::error_code gone;
+        const fs::perms permissions = fs::status(file, gone).permissions();
         // Mail is deleted as it is acknowledged: a file that went mid-walk is not an error.
         if (gone) {
-            continue;
+            return;
         }
-        std::ifstream in(found->path(), std::ios::binary);
+        std::ifstream in(file, std::ios::binary);
         if (!in) {
-            if (!fs::exists(found->path())) {
-                continue;
+            if (!fs::exists(file)) {
+                return;
             }
-            throw std::runtime_error("backup: cannot read " + found->path().string());
+            throw std::runtime_error("backup: cannot read " + file.string());
         }
         entries.push_back({kStatePrefix + relative.generic_string(),
             Bytes(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()),
             static_cast<unsigned>(permissions & fs::perms::mask)});
-    }
+    });
     entries.push_back({kConfigPrefix + configFile.filename().string(), readFileBytes(configFile),
         static_cast<unsigned>(fs::status(configFile).permissions() & fs::perms::mask)});
     const std::string manifest = nlohmann::json{{"format", kFormat}, {"version", version},
         {"createdAt", createdAt}, {"files", entries.size() - 1}}.dump(2);
     entries.front().data.assign(manifest.begin(), manifest.end());
-    return zipStored(entries);
+    Bytes archive = zipStored(entries);
+    requireRestorable(archive.size());
+    return archive;
 }
 
 void checkBackup(const Bytes& archive)
