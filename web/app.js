@@ -1341,7 +1341,10 @@ async function viewAliases() {
                 || walletOf().balanceUsd < alias.priceUsd;
             renew.onclick = () => {
                 menu.box.open = false;
-                act({action: "renew", subject: alias.alias});
+                if (confirmed(t("Renew %1?", kAliasSigil + aliasFull(alias)),
+                    t("%1 USD will be taken from the wallet", alias.priceUsd))) {
+                    act({action: "renew", subject: alias.alias});
+                }
             };
             const give = node("button", "row-menu-item", t("Give away"));
             give.type = "button";
