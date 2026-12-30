@@ -567,12 +567,12 @@ void CatalogHost::serve(
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         Published& slot = published_.at(fingerprint);
-        slot.takenBy = takenBy;
         slot.note = note;
         if (takenBy > 0) {
+            slot.takenBy = takenBy;
             slot.issuedAt = now;
             slot.removed = false;
-            slot.content = content;
+            slot.content = contentOf(parts.body);
             slot.name = parts.body.name;
             slot.about = parts.body.about;
             slot.aliases.clear();
@@ -645,6 +645,10 @@ std::vector<Bytes> CatalogHost::proveAliases(
             try {
                 const registry::NameAnswer name = registry::nameFrom(slot,
                     registry::checkProvenAnswer(host, *answer, "leaf", registry::slotKey(slot.slot), true, link.root, now));
+                if (name.head.head.time + catalog::kAliasProofMaxAgeSeconds < now) {
+                    log::info("catalog: {} holds a head too old to prove an alias", log::redact(host));
+                    continue;
+                }
                 if (name.state == registry::NameState::eDescriptor && sameAddress(parseDescriptor(name.descriptor), own)) {
                     proven.push_back(alias);
                     answers.push_back(*answer);

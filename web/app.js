@@ -2176,8 +2176,12 @@ async function viewPublic() {
             stateText = t("Being removed from search");
         } else if (card && card.removed) {
             stateText = t("Removed from search");
-        } else if (card && card.takenBy > 0) {
-            stateText = t("Published on %1 catalog nodes", String(card.takenBy));
+        } else if (state.listed && card && card.issuedAt > 0) {
+            stateText = card.expired ? t("Not shown in search now")
+                : !card.changed ? t("Published on %1 catalog nodes", String(card.takenBy))
+                    : card.note || nextTry > Date.now() || card.refreshAt * kMsPerSecond <= Date.now()
+                        ? t("The changes are not in search yet")
+                        : t("The changes go to search after %1", when(card.refreshAt * kMsPerSecond));
         } else if (state.listed && (!card || card.note || card.miningBytes > 0)) {
             stateText = t("Not published yet");
         } else if (state.listed) {
@@ -2188,12 +2192,12 @@ async function viewPublic() {
             current.append(node("p", "hint", stateText));
         }
         if (card && card.issuedAt > 0 && !card.removed) {
+            const aliases = state.aliases.filter((alias) => alias.shown).map((alias) => kAliasSigil + alias.alias);
             current.append(facts([
                 [t("Last published"), when(card.issuedAt * kMsPerSecond)],
-                [t("Name"), card.name],
-                [t("Description"), card.about],
-                [t("Aliases"), card.aliases.length > 0
-                    ? card.aliases.map((alias) => kAliasSigil + alias).join(" ") : t("No alias")],
+                [t("Name"), state.name],
+                [t("Description"), state.about],
+                [t("Aliases"), aliases.length > 0 ? aliases.join(" ") : t("No alias")],
             ], false));
         }
         if (card && card.miningBytes > 0) {
@@ -2204,7 +2208,8 @@ async function viewPublic() {
                 t("Proof-Of-Work: %1", String(card.powBytes))));
         }
         if (card && card.note) {
-            current.append(node("p", "hint", card.noNodeAnswered ? t("No catalog node answered") : card.note));
+            current.append(node("p", "hint", card.noNodeAnswered ? t("No catalog node answered")
+                : t("The catalog did not take the card")));
             if (Date.now() < nextTry) {
                 current.append(node("p", "hint", t("Next attempt after %1", when(nextTry))));
             }
@@ -2215,7 +2220,7 @@ async function viewPublic() {
         const waitUntil = card ? card.refreshAt * kMsPerSecond : 0;
         update.disabled = !state.listed || !card || card.removed || card.leaving || card.issuedAt === 0
             || Date.now() < waitUntil;
-        if (state.listed && card && card.issuedAt > 0 && Date.now() < waitUntil) {
+        if (state.listed && card && card.issuedAt > 0 && !card.changed && Date.now() < waitUntil) {
             refreshed.textContent = t("Next update after %1", when(waitUntil));
         }
         update.onclick = async () => {

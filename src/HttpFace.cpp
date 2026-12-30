@@ -1093,20 +1093,30 @@ nlohmann::json HttpFace::catalogJson(Account& account)
     }
     const std::set<std::string> hidden = runtime_.settings().hiddenAliases(id);
     nlohmann::json aliases = nlohmann::json::array();
+    std::set<std::string> shown;
     for (const Account::Alias& alias : account.aliases().held) {
         if (!alias.live) {
             continue;
         }
         const std::string key = catalogAliasKey(alias.alias, alias.word);
         aliases.push_back({{"alias", key}, {"shown", !hidden.contains(key)}});
+        if (!hidden.contains(key)) {
+            shown.insert(key);
+        }
     }
+    const std::string name = account.displayName();
+    const std::string about = account.statusText();
     nlohmann::json described = {{"listed", runtime_.settings().listed(id)}, {"aliases", aliases},
-        {"aliasLimit", catalog::kMaxAliases}};
+        {"aliasLimit", catalog::kMaxAliases}, {"name", name}, {"about", about}};
     const std::optional<CatalogHost::Published> listing = runtime_.catalogState(account.fingerprint());
     if (listing.has_value()) {
+        const std::set<std::string> published(listing->aliases.begin(), listing->aliases.end());
+        const bool sameAliases = shown.size() > catalog::kMaxAliases ? published.size() == catalog::kMaxAliases
+                                                                     : published == shown;
         described["card"] = {{"issuedAt", listing->issuedAt}, {"removed", listing->removed},
             {"leaving", !listing->farewell.empty()}, {"takenBy", listing->takenBy}, {"note", listing->note},
-            {"name", listing->name}, {"about", listing->about}, {"aliases", listing->aliases},
+            {"expired", listing->issuedAt + catalog::kListingLifetimeSeconds <= static_cast<std::uint64_t>(nowSeconds())},
+            {"changed", listing->name != name || listing->about != about || !sameAliases},
             {"powBytes", listing->powBytes}, {"miningBytes", listing->miningBytes},
             {"miningSince", listing->miningSince}, {"nextTryAt", listing->retryAt},
             {"noNodeAnswered", listing->note == kNoNodeAnswered},
