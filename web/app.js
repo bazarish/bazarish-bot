@@ -2174,9 +2174,9 @@ async function viewPublic() {
         let stateText = "";
         if (card && card.leaving) {
             stateText = t("Being removed from search");
-        } else if (card && card.removed) {
+        } else if (card && card.removed && !state.listed) {
             stateText = t("Removed from search");
-        } else if (state.listed && card && card.issuedAt > 0) {
+        } else if (state.listed && card && card.issuedAt > 0 && !card.removed) {
             stateText = card.expired ? t("Not shown in search now")
                 : !card.changed ? t("Published on %1 catalog nodes", String(card.takenBy))
                     : card.note || nextTry > Date.now() || card.refreshAt * kMsPerSecond <= Date.now()
@@ -2185,13 +2185,14 @@ async function viewPublic() {
         } else if (state.listed && (!card || card.note || card.miningBytes > 0)) {
             stateText = t("Not published yet");
         } else if (state.listed) {
-            stateText = Date.now() < nextTry ? t("Will be published after %1", when(nextTry))
+            const due = Math.max(nextTry, card.refreshAt * kMsPerSecond);
+            stateText = Date.now() < due ? t("Will be published after %1", when(due))
                 : t("Being published...");
         }
         if (stateText) {
             current.append(node("p", "hint", stateText));
         }
-        if (card && card.issuedAt > 0 && !card.removed) {
+        if (card && card.issuedAt > 0 && !card.removed && !card.leaving) {
             const aliases = state.aliases.filter((alias) => alias.shown).map((alias) => kAliasSigil + alias.alias);
             current.append(facts([
                 [t("Last published"), when(card.issuedAt * kMsPerSecond)],

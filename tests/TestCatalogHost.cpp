@@ -130,15 +130,43 @@ void checkWorkAsked()
     CHECK(zeroBytesToGetIn({refusedWith(kWeight, kPowBytes)}, kWeight) > kMaxMinedZeroBytes);
 }
 
-void checkPromptStop(const fs::path& dir)
+i2p::RouterConfig droppingRouter(const fs::path& dir, const testutil::DroppingSam& sam)
 {
-    const testutil::DroppingSam sam;
     i2p::RouterConfig config;
     config.dataDir = dir / "router";
     config.backend = i2p::Backend::eSam;
     config.samHost = testutil::DroppingSam::kHost;
     config.samControlPort = sam.port;
-    i2p::Router router(config);
+    return config;
+}
+
+void checkRelist(const fs::path& dir)
+{
+    const testutil::DroppingSam sam;
+    i2p::Router router(droppingRouter(dir, sam));
+    router.start();
+    const auto later = static_cast<std::uint64_t>(nowSeconds()) + catalog::kDaySeconds;
+    const auto leaving = [later](const bool sent) {
+        return nlohmann::json{{"seq", 2}, {"issuedAt", 0}, {"nonce", 1}, {"republishAt", 0}, {"retryAt", later},
+            {"content", ""}, {"removed", false}, {"farewell", "01"}, {"farewellSent", sent}};
+    };
+    fs::create_directories(dir / "catalog");
+    std::ofstream(dir / "catalog" / "published.json")
+        << nlohmann::json{{"sent", leaving(true)}, {"unsent", leaving(false)}}.dump();
+    Settings settings(dir / "settings.json");
+    CatalogHost host(router, dir, settings, []() { return std::vector<std::shared_ptr<Account>>(); });
+    host.relist("unsent");
+    CHECK(host.published("unsent")->farewell.empty());
+    host.relist("sent");
+    CHECK(host.published("sent")->farewell == Bytes{1});
+    host.stop();
+    router.stop();
+}
+
+void checkPromptStop(const fs::path& dir)
+{
+    const testutil::DroppingSam sam;
+    i2p::Router router(droppingRouter(dir, sam));
     router.start();
 
     fs::create_directories(dir / "catalog");
@@ -158,6 +186,7 @@ void checkPromptStop(const fs::path& dir)
     host.stop();
     CHECK(std::chrono::steady_clock::now() - asked < kPromptStop);
     CHECK(host.published("fp")->retryAt == 0);
+    CHECK(host.published("fp")->farewellSent);
     router.stop();
 }
 
@@ -168,6 +197,7 @@ try {
     const testutil::ScratchDir scratch("catalog-host");
     checkWorkAsked();
     checkUnreadableAnswer(scratch.path());
+    checkRelist(scratch.path() / "relist");
     checkPromptStop(scratch.path());
     std::printf("TestCatalogHost ok\n");
     return 0;

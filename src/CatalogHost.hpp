@@ -55,6 +55,7 @@ public:
         std::size_t takenBy = 0;
         std::string note;
         Bytes farewell;
+        bool farewellSent = false;
         bool gone = false;
         std::size_t miningBytes = 0;
         std::uint64_t miningSince = 0;

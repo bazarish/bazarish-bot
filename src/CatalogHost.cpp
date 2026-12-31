@@ -159,6 +159,7 @@ CatalogHost::CatalogHost(
             published.aliases = entry.value("aliases", std::vector<std::string>());
             published.removed = entry.at("removed").get<bool>();
             published.farewell = fromHex(entry.value("farewell", std::string()));
+            published.farewellSent = entry.value("farewellSent", false);
             published.gone = entry.value("gone", false);
             published.takenBy = entry.value("takenBy", std::size_t{0});
             published.note = entry.value("note", std::string());
@@ -231,7 +232,7 @@ void CatalogHost::save() const
             {"powBytes", published.powBytes}, {"republishAt", published.republishAt}, {"retryAt", published.retryAt},
             {"content", published.content}, {"name", published.name}, {"about", published.about},
             {"aliases", published.aliases}, {"removed", published.removed}, {"farewell", toHex(published.farewell)},
-            {"gone", published.gone}, {"takenBy", published.takenBy}, {"note", published.note}};
+            {"farewellSent", published.farewellSent}, {"gone", published.gone}, {"takenBy", published.takenBy}, {"note", published.note}};
     }
     writePrivateFile(dir_ / kPublishedFile, held.dump());
 }
@@ -264,6 +265,7 @@ void CatalogHost::withdraw(Account& account, const bool gone)
     parts.body = catalog::ListingBody{catalog::Kind::eBot, {}, {}, {}, {}, held.seq + 1, now, true};
     parts.nonce = held.nonce;
     held.farewell = account.issueCatalogListing(parts);
+    held.farewellSent = false;
     held.seq = parts.body.seq;
     held.retryAt = 0;
     save();
@@ -278,7 +280,10 @@ void CatalogHost::relist(const std::string& fingerprint)
         const std::lock_guard<std::mutex> lock(mutex_);
         const auto found = published_.find(fingerprint);
         if (found != published_.end() && !found->second.farewell.empty()) {
-            found->second.farewell.clear();
+            // A catalog that took it holds a newer listing than ours: only the finished removal tells since when.
+            if (!found->second.farewellSent) {
+                found->second.farewell.clear();
+            }
             found->second.retryAt = 0;
             save();
         }
@@ -450,10 +455,14 @@ void CatalogHost::sendFarewells(const std::uint64_t now, const std::stop_token& 
     std::vector<std::pair<std::string, Bytes>> due;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        for (const auto& [fingerprint, held] : published_) {
+        for (auto& [fingerprint, held] : published_) {
             if (!held.farewell.empty() && now >= held.retryAt) {
                 due.emplace_back(fingerprint, held.farewell);
+                held.farewellSent = true;
             }
+        }
+        if (!due.empty()) {
+            save();
         }
     }
     for (const auto& [fingerprint, wire] : due) {
