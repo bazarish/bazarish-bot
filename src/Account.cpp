@@ -317,7 +317,7 @@ void Account::bringUp()
     endpoint.serverFingerprint = mailbox.fingerprint();
     endpoint.facades.push_back(client::Facade{mailbox.host(), mailbox.port()});
     session->connectServer(endpoint);
-    session->registerSelfHosted(destination);
+    session->await(session->registerSelfHosted(destination));
     client::Session::LocalRoutes routes;
     routes.serves = [serverSide = serverSide_](const std::string& toDest) {
         return serverSide().servesLocally(toDest);
@@ -630,7 +630,7 @@ std::shared_ptr<GroupEngine> Account::group() const
 void Account::closeOnServer()
 {
     const std::lock_guard<std::mutex> lock(sessionMutex_);
-    openSession().closeAccountOnServer();
+    openSession().await(openSession().closeAccountOnServer());
 }
 
 Settings::AccountKind Account::kind() const
@@ -728,7 +728,7 @@ void Account::newAddress()
     if (address.empty()) {
         throw std::runtime_error("the mailbox serves no destination for the new address");
     }
-    const bool moved = session.refreshOwnCard();
+    const bool moved = session.await(session.refreshOwnCard());
     log::info("account {}: address replaced, card re-issued with {}", id_, address);
     if (moved) {
         session.announceNewRouting();
@@ -985,7 +985,7 @@ void Account::acknowledge(const client::IncomingMessage& item)
 {
     const std::lock_guard<std::mutex> lock(sessionMutex_);
     if (session_ != nullptr && !item.pendingId.empty()) {
-        session_->ackPending(item.pendingId);
+        session_->await(session_->ackPending(item.pendingId));
     }
 }
 
@@ -993,7 +993,7 @@ void Account::registerAgain()
 {
     (void)attempt("registering again", [this]() {
         const std::lock_guard<std::mutex> lock(sessionMutex_);
-        openSession().registerSelfHosted(mailbox_->get().destination(fingerprint()));
+        openSession().await(openSession().registerSelfHosted(mailbox_->get().destination(fingerprint())));
         log::info("account {}: registered again", id_);
         mailGate_.registered();
     });

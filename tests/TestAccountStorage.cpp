@@ -86,7 +86,7 @@ public:
         endpoint.serverFingerprint = server_.fingerprint();
         endpoint.facades.push_back(client::Facade{server_.host(), server_.port()});
         session_->connectServer(endpoint);
-        session_->registerSelfHosted(address);
+        session_->await(session_->registerSelfHosted(address));
         client::Session::LocalRoutes routes;
         routes.serves = [this](const std::string& dest) { return server_.servesLocally(dest); };
         routes.open = [this, address](const std::string& dest) { return server_.deliverLocally(dest, address); };
